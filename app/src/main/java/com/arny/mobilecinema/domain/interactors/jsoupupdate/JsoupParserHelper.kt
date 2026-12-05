@@ -436,6 +436,11 @@ fun getSeriyaUrlData(
     ).urls
 }
 
+private val EMBED_URL_REGEX = Regex(
+    """((?:https?:)?//[^\s"'<>)]*/embed/(?:movie|serial)/\d+(?:[^\s"'<>)]*)?)""",
+    RegexOption.IGNORE_CASE
+)
+
 fun getVenomEmbedUrl(
     page: Element,
     season: Int? = null,
@@ -457,6 +462,18 @@ fun getVenomEmbedUrl(
         """((?:https?:)?//[^\s"'<>)]*ortified\.ws/embed/(?:movie|serial)/\d+(?:[^\s"'<>)]*)?)""",
         RegexOption.IGNORE_CASE
     ).find(html)?.groupValues?.get(1)?.let {
+        return it.fixProtocol(baseUrl).withSeasonEpisode(resolvedSeason, resolvedEpisode)
+    }
+
+    // Сайт перестал вставлять iframe в разметку: HD-плеер собирается в JS
+    // (iframe.src = "https://api.datavex.ws/embed/movie/87181"), поэтому ищем
+    // embed-адрес любого хоста, а не только ortified.ws.
+    page.select("iframe[src]")
+        .firstOrNull { EMBED_URL_REGEX.containsMatchIn(it.attr(Selectors.IFRAME_ATTR)) }
+        ?.attr(Selectors.IFRAME_ATTR)
+        ?.let { return it.trim().fixProtocol(baseUrl).withSeasonEpisode(resolvedSeason, resolvedEpisode) }
+
+    EMBED_URL_REGEX.find(html)?.groupValues?.get(1)?.let {
         return it.fixProtocol(baseUrl).withSeasonEpisode(resolvedSeason, resolvedEpisode)
     }
 

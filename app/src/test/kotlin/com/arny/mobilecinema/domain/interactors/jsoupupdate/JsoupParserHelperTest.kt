@@ -14,6 +14,59 @@ import org.junit.jupiter.api.Test
 class JsoupParserHelperTest {
 
     @Test
+    fun `getVenomEmbedUrl finds js created iframe on any host`() {
+        // Реальный фрагмент страницы mm.anwap.media/films/47737 (декабрь 2026):
+        // HD-плеер вставляется скриптом, ortified.ws больше не используется.
+        val doc = Jsoup.parse(
+            """
+            <html>
+                <body>
+                    <script>
+                        let iframe = document.createElement("iframe");
+                        iframe.loading = "lazy";
+                        iframe.src = "https://api.datavex.ws/embed/movie/87181";
+                    </script>
+                </body>
+            </html>
+            """.trimIndent(),
+            "https://mm.anwap.media/films/47737"
+        )
+
+        assertEquals(
+            "https://api.datavex.ws/embed/movie/87181",
+            getVenomEmbedUrl(doc.body())
+        )
+    }
+
+    @Test
+    fun `getVenomEmbedUrl still prefers ortified iframe markup`() {
+        val doc = Jsoup.parse(
+            """
+            <html>
+                <body>
+                    <iframe src="//api.ortified.ws/embed/movie/37033"></iframe>
+                    <script>iframe.src = "https://api.datavex.ws/embed/movie/87181";</script>
+                </body>
+            </html>
+            """.trimIndent(),
+            "https://mm.anwap.media/films/37033"
+        )
+
+        assertEquals("https://api.ortified.ws/embed/movie/37033", getVenomEmbedUrl(doc.body()))
+    }
+
+    @Test
+    fun `jsoup request headers must not advertise brotli`() {
+        // jsoup/HttpURLConnection не умеет brotli: при "br" сайт отдаёт сжатое тело,
+        // парсер получает пустой DOM и обновление ссылок падает с «Не найдены ссылки».
+        val encoding = com.arny.mobilecinema.data.network.jsoup.JsoupServiceHelper
+            .getInstance()
+            .headers["Accept-Encoding"]
+            .orEmpty()
+        assertFalse(encoding.contains("br", ignoreCase = true), "Accept-Encoding: $encoding")
+    }
+
+    @Test
     fun `getComments parses author date and text`() {
         val doc = Jsoup.parse(
             """
