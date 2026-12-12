@@ -14,4 +14,19 @@ class TvSettingsViewModel(private val prefs: Prefs) : ViewModel() {
         prefs.put(PrefsConstants.PREF_KEY_AUTOPLAY_NEXT, enabled)
         _autoplay.value = enabled
     }
+
+    /** Лимит автозагрузки каталога в мобильной сети; общий ключ с настройками телефона. */
+    private val _catalogMeteredLimit = MutableStateFlow(
+        prefs.get<String>(KEY_CATALOG_METERED_LIMIT) ?: DEFAULT_CATALOG_METERED_LIMIT,
+    )
+    val catalogMeteredLimit = _catalogMeteredLimit.asStateFlow()
+    fun setCatalogMeteredLimit(limit: String) {
+        prefs.put(KEY_CATALOG_METERED_LIMIT, limit)
+        _catalogMeteredLimit.value = limit
+    }
+
+    companion object {
+        private const val KEY_CATALOG_METERED_LIMIT = "catalog_metered_limit"
+        private const val DEFAULT_CATALOG_METERED_LIMIT = "0"
+    }
 }

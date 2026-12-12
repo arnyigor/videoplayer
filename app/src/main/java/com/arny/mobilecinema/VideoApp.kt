@@ -4,6 +4,7 @@ import android.app.Application
 import com.arny.mobilecinema.di.dataModule
 import com.arny.mobilecinema.di.domainModule
 import com.arny.mobilecinema.di.presentationModule
+import com.arny.mobilecinema.presentation.services.CatalogSyncScheduler
 import org.koin.android.ext.koin.androidContext
 import org.koin.android.ext.koin.androidLogger
 import org.koin.core.context.startKoin
@@ -23,6 +24,8 @@ class VideoApp : Application() {
                 presentationModule
             )
         }
+
+        CatalogSyncScheduler.schedule(this)
         
         if (BuildConfig.DEBUG) {
             Timber.plant(Timber.DebugTree())

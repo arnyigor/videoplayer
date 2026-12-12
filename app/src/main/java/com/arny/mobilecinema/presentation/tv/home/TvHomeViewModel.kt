@@ -261,7 +261,7 @@ class TvHomeViewModel(
                             val updateTime = updateResult.updateDateTime
 
                             if (updateTime.isNotBlank() && !updateTime.contains("""[/|\\]""".toRegex())) {
-                                if (!force && dataUpdateInteractor.isAutoUpdateAllowed()) {
+                                if (!force && updateResult.canAutoDownload) {
                                     // Авто-обновление (WiFi или TV): тихо скачиваем частичное обновление
                                     dataUpdateInteractor.requestFile(
                                         force = false,

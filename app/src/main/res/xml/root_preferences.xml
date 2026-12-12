@@ -34,6 +34,17 @@
         app:iconSpaceReserved="false"
         app:title="@string/pref_catalog">
 
+        <ListPreference
+            android:defaultValue="0"
+            android:dialogTitle="@string/pref_title_catalog_metered_limit"
+            android:entries="@array/catalog_metered_limit_entries"
+            android:entryValues="@array/catalog_metered_limit_values"
+            android:key="@string/pref_key_catalog_metered_limit"
+            android:title="@string/pref_title_catalog_metered_limit"
+            app:iconSpaceReserved="false"
+            app:singleLineTitle="false"
+            app:useSimpleSummaryProvider="true" />
+
         <Preference
             android:key="@string/pref_key_sync_status"
             android:selectable="false"

@@ -275,6 +275,8 @@
     <string name="pref_key_pip_mode">pref_key_pip_mode</string>
     <string name="pref_key_home_highlights_enabled">pref_key_home_highlights_enabled</string>
     <string name="pref_max_boost_size">pref_max_boost_size</string>
+    <string name="pref_key_catalog_metered_limit">catalog_metered_limit</string>
+    <string name="pref_title_catalog_metered_limit">Каталог по мобильной сети</string>
     <string name="pref_title_home_highlights_enabled">Витрина на главной</string>
     <string name="pref_summary_home_highlights_enabled">Включить блоки новинок, лучших фильмов и переключатель Все/Фильмы/Сериалы</string>
     <string name="pref_title_pip_mode">Картинка в картинке</string>

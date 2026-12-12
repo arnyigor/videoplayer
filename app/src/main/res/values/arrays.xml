@@ -355,4 +355,16 @@
         <item>Ямайка</item>
         <item>Япония</item>
     </string-array>
+    <string-array name="catalog_metered_limit_entries">
+        <item>Только проверка версии</item>
+        <item>Архив до 100 КБ</item>
+        <item>Архив до 1 МБ</item>
+        <item>Без ограничений</item>
+    </string-array>
+    <string-array name="catalog_metered_limit_values" translatable="false">
+        <item>0</item>
+        <item>102400</item>
+        <item>1048576</item>
+        <item>-1</item>
+    </string-array>
 </resources>

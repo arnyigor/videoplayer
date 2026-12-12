@@ -13,6 +13,11 @@ import com.arny.mobilecinema.data.repository.prefs.Prefs
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
 
 class DataUpdateInteractorImpl constructor(
     private val repository: UpdateRepository
@@ -20,18 +25,20 @@ class DataUpdateInteractorImpl constructor(
     private val prefs by inject<Prefs>()
     private companion object {
         private val UPDATE_DATE_REGEX = Regex("""\d{4}\.\d{2}\.\d{2} \d{2}:\d{2}""")
+
+        /** Автопроверка пропускается в течение часа после успешной проверки версии. */
+        private const val CHECK_COOLDOWN_MILLIS = 60L * 60L * 1000L
     }
 
-    private var forceUpdate = false
+    private val checkMutex = Mutex()
 
     override suspend fun checkBaseUrl(): Flow<DataResult<Boolean>> = doAsync {
         repository.checkBaseUrl()
     }
 
     override suspend fun requestFile(force: Boolean, hasPartUpdate: Boolean) {
-        this.forceUpdate = force
-        val dataLink = getDataLink(hasPartUpdate)
-        repository.downloadUpdates(dataLink, forceUpdate)
+        val link = if (hasPartUpdate && !force) DATA_0_LINK else BuildConfig.DATA_LINK
+        repository.downloadUpdates(link, force)
     }
 
     override fun updateAll() {
@@ -44,7 +51,8 @@ class DataUpdateInteractorImpl constructor(
 
     override fun resetUpdate() {
         repository.newUpdate = ""
-        repository.checkUpdate = false
+        // Отмена обновления не должна закешировать проверку: следующий автозапуск повторяет её.
+        repository.lastSuccessfulCheck = 0L
     }
 
     /**
@@ -67,41 +75,43 @@ class DataUpdateInteractorImpl constructor(
 
     override suspend fun getUpdateDate(force: Boolean): Flow<DataResult<DataUpdateResult>> =
         doAsync {
-            val hasMovies = repository.hasMovies()
-            if (!hasMovies) {
-                repository.lastUpdate = ""
-            }
-            if (force || !hasMovies) {
-                resetUpdate()
-            }
-            var newUpdate = ""
-            var hasPartUpdateFile = false
-            if (!repository.checkUpdate && repository.newUpdate.isBlank()) {
-                repository.checkUpdate = true
-                val updateFile = repository.downloadFile(
-                    UPDATE_LINK,
-                    AppConstants.UPDATE_FILE
-                )
-                newUpdate = updateFile.readText().trim()
-                updateFile.delete()
-                if (!newUpdate.matches(UPDATE_DATE_REGEX)) {
-                    newUpdate = ""
+            checkMutex.withLock {
+                val hasMovies = repository.hasMovies()
+                if (!force && hasMovies && isCheckCooldownActive()) return@withLock DataUpdateResult("")
+                if (!hasMovies) repository.lastUpdate = ""
+                if (force || !hasMovies) resetUpdate()
+
+                val file = repository.downloadFile(UPDATE_LINK, AppConstants.UPDATE_FILE)
+                val marker = try {
+                    file.readText().trim()
+                } finally {
+                    file.delete()
                 }
-                if (newUpdate.isNotBlank() && hasMovies && repository.hasLastUpdates()) {
-                    hasPartUpdateFile = repository.checkPath(DATA_0_LINK)
-                }
-            }
-            if (repository.lastUpdate != newUpdate && newUpdate.isNotBlank()) {
-                repository.newUpdate = newUpdate
-                DataUpdateResult(newUpdate, hasPartUpdateFile)
-            } else {
-                DataUpdateResult("")
+                check(marker.matches(UPDATE_DATE_REGEX)) { "Неверный формат версии каталога" }
+                SimpleDateFormat("yyyy.MM.dd HH:mm", Locale.ROOT).apply {
+                    isLenient = false
+                    timeZone = TimeZone.getTimeZone("Europe/Moscow")
+                }.parse(marker)
+
+                val available = marker != repository.lastUpdate
+                val partial = available && hasMovies && repository.hasLastUpdates() && repository.checkPath(DATA_0_LINK)
+                if (available) repository.newUpdate = marker
+                repository.lastSuccessfulCheck = System.currentTimeMillis()
+                val archiveUrl = if (partial) DATA_0_LINK else BuildConfig.DATA_LINK
+                val autoDownload = available && (
+                    repository.isAutoUpdateAllowed() ||
+                        CatalogDownloadBudget.allowsAutomaticDownload(
+                            sizeBytes = repository.archiveSize(archiveUrl),
+                            budgetBytes = repository.meteredBudgetBytes(),
+                        )
+                    )
+                DataUpdateResult(if (available) marker else "", partial, autoDownload)
             }
         }
 
-    private fun getDataLink(hasPartUpdate: Boolean): String = when {
-        forceUpdate -> BuildConfig.DATA_LINK
-        hasPartUpdate -> DATA_0_LINK
-        else -> BuildConfig.DATA_LINK
+    /** True when the last successful version check is less than an hour old. */
+    private fun isCheckCooldownActive(): Boolean {
+        val lastCheck = repository.lastSuccessfulCheck
+        return lastCheck > 0 && System.currentTimeMillis() - lastCheck in 0 until CHECK_COOLDOWN_MILLIS
     }
 }

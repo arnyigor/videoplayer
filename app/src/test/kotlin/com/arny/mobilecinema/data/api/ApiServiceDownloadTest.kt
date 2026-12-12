@@ -25,6 +25,15 @@ class ApiServiceDownloadTest {
         File("build/download-tests").apply { mkdirs() }.toPath(), "api-",
     ).toFile()
 
+    @Test fun `archive availability needs headers only even with a large content length`() = runBlocking {
+        val server = server(ByteArray(0), declaredSize = 814445)
+        val client = client()
+        try {
+            val status = withTimeout(3_000) { ApiService(client).checkPath(server.url) }
+            assertEquals(200, status.value)
+        } finally { client.close(); server.close() }
+    }
+
     @Test fun `success emits a terminal event and completes collection instead of waiting forever`() = runBlocking {
         val bytes = ByteArray(65536) { (it % 251).toByte() }
         val dir = tempDir()

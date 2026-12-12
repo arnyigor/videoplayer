@@ -7,7 +7,8 @@ import kotlinx.coroutines.flow.Flow
 import java.io.File
 
 interface UpdateRepository {
-    var checkUpdate: Boolean
+    /** Эпоха-миллис последней успешной проверки удалённой версии; 0 — ещё не проверяли. */
+    var lastSuccessfulCheck: Long
     var newUpdate: String
     var updateDownloadId: Long
     var lastUpdate: String
@@ -24,10 +25,21 @@ interface UpdateRepository {
     )
 
     suspend fun checkBaseUrl(): Boolean
+    /**
+     * Проверка наличия частичного архива: true только при успешном HTTP-статусе,
+     * false только при 404. Любой другой статус (например 5xx) выбрасывает исключение,
+     * чтобы вызывающая сторона показала ошибку, а не тихо не перешла на полный архив.
+     */
     suspend fun checkPath(url: String): Boolean
     fun hasLastUpdates(): Boolean
     fun hasMovies(): Boolean
     fun isAutoUpdateAllowed(): Boolean
+
+    /** Лимит автоматической загрузки в тарифицируемой сети: 0 — только проверка, -1 — без ограничений. */
+    fun meteredBudgetBytes(): Long
+
+    /** Размер архива по HTTP-заголовкам; null — сервер его не сообщил. */
+    suspend fun archiveSize(url: String): Long?
     fun downloadUpdates(url: String, forceUpdate: Boolean)
     suspend fun copyFileToDownloadFolder(file: File, fileName: String): Boolean
     suspend fun downloadFileWithProgress(

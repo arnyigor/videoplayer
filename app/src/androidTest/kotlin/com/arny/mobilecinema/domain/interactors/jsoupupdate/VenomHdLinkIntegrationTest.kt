@@ -132,7 +132,7 @@ class VenomHdLinkIntegrationTest {
     }
 
     private class FakeUpdateRepository : UpdateRepository {
-        override var checkUpdate: Boolean = false
+        override var lastSuccessfulCheck: Long = 0L
         override var newUpdate: String = ""
         override var updateDownloadId: Long = -1L
         override var lastUpdate: String = ""
@@ -147,6 +147,8 @@ class VenomHdLinkIntegrationTest {
         override fun hasLastUpdates(): Boolean = false
         override fun hasMovies(): Boolean = false
         override fun isAutoUpdateAllowed(): Boolean = false
+        override fun meteredBudgetBytes(): Long = 0L
+        override suspend fun archiveSize(url: String): Long? = null
         override fun downloadUpdates(url: String, forceUpdate: Boolean) = Unit
         override suspend fun copyFileToDownloadFolder(file: File, fileName: String): Boolean = false
         override suspend fun downloadFileWithProgress(url: String, fileName: String): Flow<DataResultWithProgress<DownloadFileResult>> = emptyFlow()

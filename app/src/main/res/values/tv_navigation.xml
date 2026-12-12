@@ -7,6 +7,10 @@
     <string name="tv_autoplay_off">Автопереход: выключен</string>
     <string name="tv_shared_link_error">Не удалось открыть фильм или сериал по ссылке.</string>
     <string name="tv_catalog_confirm">Обновить весь каталог обходом сайта? Это может занять длительное время.</string>
+    <string name="tv_metered_check_only">Только проверка</string>
+    <string name="tv_metered_100kb">До 100 КБ</string>
+    <string name="tv_metered_1mb">До 1 МБ</string>
+    <string name="tv_metered_unlimited">Без лимита</string>
     <style name="TvNavigationButton" parent="android:style/Widget.Button">
         <item name="android:layout_width">match_parent</item>
         <item name="android:layout_height">48dp</item>

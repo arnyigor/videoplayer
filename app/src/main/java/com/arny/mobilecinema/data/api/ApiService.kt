@@ -121,7 +121,7 @@ class ApiService(
 
     suspend fun checkPath(url: String, timeoutMillis: Long? = null): HttpStatusCode =
         httpClient.request(url) {
-            method = HttpMethod.Get
+            method = HttpMethod.Head
             timeoutMillis?.let { requestTimeout ->
                 timeout {
                     connectTimeoutMillis = requestTimeout
@@ -130,4 +130,17 @@ class ApiService(
                 }
             }
         }.status
+
+    /** Размер ресурса по заголовкам без загрузки тела; null, если сервер его не сообщил. */
+    suspend fun contentLength(url: String, timeoutMillis: Long? = null): Long? =
+        httpClient.request(url) {
+            method = HttpMethod.Head
+            timeoutMillis?.let { requestTimeout ->
+                timeout {
+                    connectTimeoutMillis = requestTimeout
+                    requestTimeoutMillis = requestTimeout
+                    socketTimeoutMillis = requestTimeout
+                }
+            }
+        }.contentLength()
 }

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
@@ -34,6 +35,14 @@ class TvSettingsFragment : Fragment() {
     private val sync: CatalogSyncViewModel by viewModel()
     private val settings: TvSettingsViewModel by viewModel()
 
+    /** Лимит автозагрузки каталога в мобильной сети; значения совпадают с настройками телефона. */
+    private val meteredOptions = listOf(
+        "0" to R.string.tv_metered_check_only,
+        "102400" to R.string.tv_metered_100kb,
+        "1048576" to R.string.tv_metered_1mb,
+        "-1" to R.string.tv_metered_unlimited,
+    )
+
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View =
         ComposeView(requireContext()).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
@@ -41,6 +50,7 @@ class TvSettingsFragment : Fragment() {
                 TvTheme {
                     val state by sync.state.collectAsStateWithLifecycle()
                     val autoplay by settings.autoplay.collectAsStateWithLifecycle()
+                    val meteredLimit by settings.catalogMeteredLimit.collectAsStateWithLifecycle()
                     val busy = state.isChecking || state.isLoading
                     val status = when {
                         state.isChecking -> getString(R.string.pref_sync_checking)
@@ -62,6 +72,19 @@ class TvSettingsFragment : Fragment() {
                             )
                         }
                         item { Text(stringResource(R.string.pref_summary_autoplay_next), color = TvColors.TextSecondary) }
+                        item { Text(stringResource(R.string.pref_title_catalog_metered_limit), color = TvColors.OnBackground) }
+                        item {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                items(meteredOptions.size) { index ->
+                                    val (value, labelRes) = meteredOptions[index]
+                                    TvFilterChip(
+                                        label = stringResource(labelRes),
+                                        selected = meteredLimit == value,
+                                        onClick = { settings.setCatalogMeteredLimit(value) },
+                                    )
+                                }
+                            }
+                        }
                         item { Text(status, color = TvColors.OnBackground) }
                         item {
                             Button(onClick = sync::check, enabled = !busy) {

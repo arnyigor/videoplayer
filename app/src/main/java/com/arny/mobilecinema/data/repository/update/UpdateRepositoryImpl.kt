@@ -14,6 +14,7 @@ import com.arny.mobilecinema.data.models.setData
 import com.arny.mobilecinema.data.network.jsoup.JsoupService
 import com.arny.mobilecinema.data.repository.AppConstants
 import com.arny.mobilecinema.data.repository.prefs.Prefs
+import com.arny.mobilecinema.domain.interactors.update.CatalogDownloadBudget
 import com.arny.mobilecinema.domain.models.PrefsConstants
 import com.arny.mobilecinema.data.utils.create
 import com.arny.mobilecinema.data.utils.allowsUnmeteredOperations
@@ -26,6 +27,8 @@ import com.arny.mobilecinema.presentation.services.UpdateService
 import com.arny.mobilecinema.presentation.utils.BufferedSharedFlow
 import com.arny.mobilecinema.presentation.utils.getTime
 import com.arny.mobilecinema.presentation.utils.sendServiceMessage
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.isSuccess
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -36,6 +39,7 @@ import kotlinx.coroutines.withContext
 import org.joda.time.DateTime
 import org.joda.time.Duration
 import timber.log.Timber
+import java.io.IOException
 import java.io.File
 
 class UpdateRepositoryImpl constructor(
@@ -54,7 +58,11 @@ class UpdateRepositoryImpl constructor(
     private val _newUrlFlow = BufferedSharedFlow<String>()
     override val newUrlFlow = _newUrlFlow.asSharedFlow()
 
-    override var checkUpdate: Boolean = false
+    override var lastSuccessfulCheck: Long
+        get() = prefs.get<Long>(PrefsConstants.LAST_SUCCESSFUL_UPDATE_CHECK) ?: 0L
+        set(value) {
+            prefs.put(PrefsConstants.LAST_SUCCESSFUL_UPDATE_CHECK, value)
+        }
     override var newUpdate: String = ""
     override var updateDownloadId: Long = -1L
     override var lastUpdate: String
@@ -115,9 +123,21 @@ class UpdateRepositoryImpl constructor(
             context.saveFileToDownloadFolder(file, fileName)
         }
 
-    override suspend fun checkPath(url: String): Boolean {
-        val checkPath = apiService.checkPath(url)
-        return checkPath.value != 404
+    override suspend fun checkPath(url: String): Boolean =
+        archiveAvailability(apiService.checkPath(url))
+
+    override fun meteredBudgetBytes(): Long =
+        prefs.get<String>(PrefsConstants.CATALOG_METERED_LIMIT)?.toLongOrNull()
+            ?: CatalogDownloadBudget.CHECK_ONLY
+
+    override suspend fun archiveSize(url: String): Long? = try {
+        apiService.contentLength(url)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        // Размер не критичен для проверки версии: без него автозагрузка в тарифицируемой сети не начнётся.
+        Timber.tag("CatalogBudget").w(error, "archive size is unavailable")
+        null
     }
 
     override fun hasLastUpdates(): Boolean {
@@ -367,4 +387,15 @@ class UpdateRepositoryImpl constructor(
 
     private fun getPercent(ind: Int, size: Int) =
         ((ind.toDouble() / size.toDouble()) * 100).toInt()
+}
+
+/**
+ * Результат проверки частичного архива: наличие подтверждает только успешный статус,
+ * отсутствие — только 404. Любой другой статус (5xx и т.п.) — ошибка: отображение его
+ * в «отсутствует» тихо переводило бы обновление на загрузку полного архива.
+ */
+internal fun archiveAvailability(status: HttpStatusCode): Boolean = when {
+    status.isSuccess() -> true
+    status == HttpStatusCode.NotFound -> false
+    else -> throw IOException("Ошибка проверки частичного архива: HTTP ${status.value}")
 }
