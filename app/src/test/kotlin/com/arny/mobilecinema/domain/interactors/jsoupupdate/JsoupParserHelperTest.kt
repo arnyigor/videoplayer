@@ -1,6 +1,7 @@
 package com.arny.mobilecinema.domain.interactors.jsoupupdate
 
 import org.jsoup.Jsoup
+import com.arny.mobilecinema.domain.models.AnwapUrl
 import com.arny.mobilecinema.domain.models.Movie
 import com.arny.mobilecinema.domain.models.MovieType
 import com.arny.mobilecinema.domain.models.SerialEpisode
@@ -12,6 +13,15 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class JsoupParserHelperTest {
+
+    @Test
+    fun `dedupeHdSources removes sd duplicates but keeps real hd urls`() {
+        val sd = AnwapUrl(urls = listOf("https://o1.anwap.be/sd.m3u8"))
+        val duplicated = AnwapUrl(urls = listOf("https://o1.anwap.be/sd.m3u8", "https://o1.anwap.be/hd.m3u8"))
+
+        assertEquals(listOf("https://o1.anwap.be/hd.m3u8"), dedupeHdSources(sd, duplicated).urls)
+        assertTrue(dedupeHdSources(sd, AnwapUrl(urls = listOf("https://o1.anwap.be/sd.m3u8"))).urls.isEmpty())
+    }
 
     @Test
     fun `getVenomEmbedUrl finds js created iframe on any host`() {

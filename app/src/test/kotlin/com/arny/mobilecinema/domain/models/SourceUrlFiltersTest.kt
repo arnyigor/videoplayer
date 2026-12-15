@@ -77,4 +77,79 @@ class SourceUrlFiltersTest {
         assertEquals("https://o1.anwap.be/e1.m3u8", episode.hls)
         assertEquals("", episode.dash)
     }
+
+    @Test
+    fun `signed anwap url expiry is parsed from path and compared with now`() {
+        val url = "https://o3.anwap.be/ohls/abc/1797481564/Film-1_(anwap.org).m3u8"
+        val expiry = 1797481564_000L
+
+        assertEquals(expiry, url.signedUrlExpiresAtMillis())
+        assertFalse(url.isExpiredSignedUrl(nowMillis = expiry - 1))
+        assertTrue(url.isExpiredSignedUrl(nowMillis = expiry))
+        assertTrue(url.isExpiredSignedUrl(nowMillis = expiry + 1))
+    }
+
+    @Test
+    fun `unsigned and foreign urls are not considered expired`() {
+        assertFalse("https://cdn.test/video.m3u8".isExpiredSignedUrl(nowMillis = Long.MAX_VALUE))
+        assertFalse("https://z1.anwap.be/c/mp4_big/token/1782853455/film.mp4".isExpiredSignedUrl(nowMillis = 1782853455_000L - 1))
+        assertTrue("https://z1.anwap.be/c/mp4_big/token/1782853455/film.mp4".isExpiredSignedUrl(nowMillis = 1782853455_000L))
+        assertFalse("https://example.com/1797481564/a.mp4".isExpiredSignedUrl(nowMillis = 0L))
+    }
+
+    @Test
+    fun `movie with only expired signed sources is outdated even when fetched recently`() {
+        val now = 1797481564_000L + 10_000L
+        val movie = Movie(
+            dbId = 1,
+            movieId = 1,
+            title = "Фильм",
+            type = MovieType.CINEMA,
+            info = MovieInfo(detailsFetchedAt = now - 1_000L),
+            cinemaUrlData = CinemaUrlData(
+                cinemaUrl = AnwapUrl(
+                    urls = listOf(
+                        "https://o3.anwap.be/on/abc/1797481564/Film-1.mp4",
+                        "https://z1.anwap.be/c/mp4_big/abc/1797481565/Film-1.mp4",
+                    )
+                )
+            ),
+        )
+
+        assertTrue(MovieFreshness.hasOnlyExpiredSources(movie, now))
+        assertTrue(MovieFreshness.isOutdated(movie, now))
+    }
+
+    @Test
+    fun `movie with fresh source is not outdated within max age`() {
+        val now = 1797481564_000L
+        val movie = Movie(
+            dbId = 1,
+            movieId = 1,
+            title = "Фильм",
+            type = MovieType.CINEMA,
+            info = MovieInfo(detailsFetchedAt = now - 60_000L),
+            cinemaUrlData = CinemaUrlData(
+                hdUrl = AnwapUrl(urls = listOf("https://o3.anwap.be/ohls/abc/${now / 1000 + 3600}/Film.m3u8"))
+            ),
+        )
+
+        assertFalse(MovieFreshness.hasOnlyExpiredSources(movie, now))
+        assertFalse(MovieFreshness.isOutdated(movie, now))
+    }
+
+    @Test
+    fun `stale fetchedAt and empty links use the expected freshness rules`() {
+        val now = 1_000_000_000_000L
+        val noLinks = Movie(dbId = 1, movieId = 1, title = "Пусто", type = MovieType.CINEMA)
+        assertTrue(MovieFreshness.isOutdated(noLinks, now))
+        assertFalse(MovieFreshness.hasOnlyExpiredSources(noLinks, now))
+
+        val oldAndEmpty = noLinks.copy(info = MovieInfo(detailsFetchedAt = now - MovieFreshness.MAX_AGE_MS - 1))
+        assertTrue(MovieFreshness.isOutdated(oldAndEmpty, now))
+        assertFalse(MovieFreshness.hasOnlyExpiredSources(oldAndEmpty, now))
+
+        val freshAndEmpty = noLinks.copy(info = MovieInfo(detailsFetchedAt = now - 1_000L))
+        assertFalse(MovieFreshness.isOutdated(freshAndEmpty, now))
+    }
 }

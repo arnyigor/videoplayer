@@ -41,6 +41,26 @@ fun String.isDeadSourceUrl(): Boolean {
 fun String.playableSourceUrl(): String =
     if (isBlank() || isDeadSourceUrl()) "" else this
 
+private val SIGNED_URL_TS_REGEX = Regex("""/(\d{10})(?:/|$)""")
+
+/**
+ * Метка времени подписи CDN-ссылки Anwap (`/…/1797481564/…`), если она есть.
+ *
+ * Сайт выдаёт MP4-ссылки с TTL ~36 часов; после этого CDN отвечает 403.
+ * HLS-сегменты сейчас отдают и по старым меткам, но обновлять карточку всё равно
+ * полезнее заранее, чем получать 403 в плеере.
+ */
+fun String.signedUrlExpiresAtMillis(): Long? {
+    val host = urlHost()
+    if (host != "anwap.be" && !host.endsWith(".anwap.be")) return null
+    val path = substringAfter("://", missingDelimiterValue = "").substringAfter('/', missingDelimiterValue = "")
+    val seconds = SIGNED_URL_TS_REGEX.find("/$path")?.groupValues?.get(1)?.toLongOrNull() ?: return null
+    return seconds * 1000L
+}
+
+fun String.isExpiredSignedUrl(nowMillis: Long = System.currentTimeMillis()): Boolean =
+    signedUrlExpiresAtMillis()?.let { it <= nowMillis } == true
+
 /**
  * Живые источники. Пустой список после фильтра означает «источников нет» —
  * на этом основано решение перепарсить карточку (см. needsHdBackfill).

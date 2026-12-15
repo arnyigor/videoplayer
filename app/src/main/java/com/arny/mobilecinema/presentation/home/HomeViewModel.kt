@@ -323,28 +323,26 @@ class HomeViewModel constructor(
         }
     }
 
-    fun findMovieByImportedUrl(movieId: Long) {
+    fun findMovieByImportedUrl(pageUrl: String) {
+        if (pageUrl.isBlank()) return
         viewModelScope.launch {
-            val pageUrl = "films/$movieId"   // формат, совпадающий с полем pageUrl в БД для фильма TODO исправить для сериала
             moviesInteractor.getMovieByPageUrl(pageUrl)
                 .collect { result ->
                     when (result) {
                         is DataResult.Error -> {
-                            Timber.e(result.throwable, "Failed to load movie with ID: $movieId") // 👈 Log error
-                            // Optional: Show toast or UI feedback here if needed
-                            // _toast.emit(ResourceString(R.string.movie_load_failed))
+                            Timber.e(result.throwable, "Failed to load movie with pageUrl: $pageUrl")
                         }
 
                         is DataResult.Success -> {
                             val movie = result.result
                             loadMovies(resetAll = true)
-                            Timber.d("Movie found successfully: ID=${movie.dbId}, Title='${movie.title}'") // 👈 Log success
-                            _navigate.emit(NavigationEvent.ToDetails(movie.dbId)) // 👈 Navigate to details
+                            Timber.d("Movie found successfully: ID=${movie.dbId}, Title='${movie.title}'")
+                            _navigate.emit(NavigationEvent.ToDetails(movie.dbId))
                         }
                     }
                 }
 
-            Timber.d("Movie lookup completed for ID: $movieId") // 👈 Log completion (even if error)
+            Timber.d("Movie lookup completed for pageUrl: $pageUrl")
         }
     }
 

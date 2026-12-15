@@ -3,6 +3,7 @@ package com.arny.mobilecinema.presentation.tv.settings
 import androidx.lifecycle.ViewModel
 import com.arny.mobilecinema.data.repository.prefs.Prefs
 import com.arny.mobilecinema.domain.models.PrefsConstants
+import com.arny.mobilecinema.presentation.services.CatalogSyncScheduler
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
@@ -23,6 +24,14 @@ class TvSettingsViewModel(private val prefs: Prefs) : ViewModel() {
     fun setCatalogMeteredLimit(limit: String) {
         prefs.put(KEY_CATALOG_METERED_LIMIT, limit)
         _catalogMeteredLimit.value = limit
+    }
+
+    /** Суточное фоновое обновление; расписание переключает экран настроек. */
+    private val _backgroundSync = MutableStateFlow(CatalogSyncScheduler.isEnabled(prefs))
+    val backgroundSync = _backgroundSync.asStateFlow()
+    fun setBackgroundSync(enabled: Boolean) {
+        prefs.put(PrefsConstants.PREF_KEY_BACKGROUND_SYNC, enabled)
+        _backgroundSync.value = enabled
     }
 
     companion object {

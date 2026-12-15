@@ -896,6 +896,19 @@ fun isPlayableVideoUrl(url: String?): Boolean {
             normalized.contains(".mpd")
 }
 
+/**
+ * Убирает из HD-списка ссылки, которые уже есть в SD-списке.
+ *
+ * На текущей разметке сайта `<script>` с `changevideo` содержит и ветку `kino`
+ * (SD PlayerjsPoster), и ветку `kinohd` (iframe). Раньше парсер читал один и тот же
+ * PlayerjsPoster дважды и показывал SD-ссылку с подписью «HD». Дубликат в HD
+ * вводит в заблуждение и мешает корректно определить отсутствие HD.
+ */
+fun dedupeHdSources(cinema: AnwapUrl, hd: AnwapUrl): AnwapUrl {
+    val sd = cinema.urls.filter { it.isNotBlank() }.toSet()
+    return hd.copy(urls = hd.urls.filter { it.isNotBlank() && it !in sd })
+}
+
 fun getSerialIframeLink(page: Element): String {
     var serialIframeLink =
         page.selectFirst(Selectors.SERIAL_IFRAME)?.attr(Selectors.IFRAME_ATTR).orEmpty()

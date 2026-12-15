@@ -15,6 +15,7 @@ import com.arny.mobilecinema.domain.models.Movie
 import com.arny.mobilecinema.domain.models.MovieType
 import com.arny.mobilecinema.domain.models.SaveData
 import com.arny.mobilecinema.domain.models.SerialEpisode
+import com.arny.mobilecinema.domain.models.isExpiredSignedUrl
 import com.arny.mobilecinema.presentation.player.getAllCinemaUrls
 import com.arny.mobilecinema.presentation.utils.BufferedChannel
 import com.arny.mobilecinema.presentation.utils.strings.IWrappedString
@@ -43,7 +44,7 @@ data class PlayerUiState(
 )
 
 /** Позиция продолжения из общего стора: серия каталога + время. */
-private data class PlayableResume(val seasonIndex: Int, val episodeIndex: Int, val positionMs: Long)
+internal data class PlayableResume(val seasonIndex: Int, val episodeIndex: Int, val positionMs: Long)
 
 class PlayerViewModel(
     private val interactor: MoviesInteractor,
@@ -89,6 +90,7 @@ fun setPlayData(
         movie: Movie?,
         seasonIndex: Int,
         episodeIndex: Int,
+        requestedPlayableId: String? = null,
     ) {
         val movieId = movie?.dbId
 
@@ -121,6 +123,7 @@ fun setPlayData(
                         saveData = saveData,
                         argsSeason = seasonIndex,
                         argsEpisode = episodeIndex,
+                        requestedPlayableId = requestedPlayableId,
                         sharedResume = sharedResume(movie),
                     )
 
@@ -163,67 +166,7 @@ private suspend fun sharedResume(movie: Movie?): PlayableResume? {
     }
 }
 
-private fun resolvePosition(
-        movie: Movie?,
-        saveData: SaveData,
-        argsSeason: Int,
-        argsEpisode: Int,
-        sharedResume: PlayableResume? = null,
-    ): Triple<Int, Int, Long> {
-        if (movie == null) {
-            return Triple(0, 0, 0L)
-        }
 
-        // Серия из общего прогресса важнее history; явный выбор другой серии сохраняется.
-        if (sharedResume != null) {
-            val requestedEpisode = argsSeason != 0 || argsEpisode != 0
-            val sameAsShared = argsSeason == sharedResume.seasonIndex &&
-                argsEpisode == sharedResume.episodeIndex
-            if (sameAsShared || !requestedEpisode) {
-                return Triple(sharedResume.seasonIndex, sharedResume.episodeIndex, sharedResume.positionMs)
-            }
-        }
-
-        return when (movie.type) {
-            MovieType.CINEMA -> {
-                Triple(0, 0, saveData.time)
-            }
-
-            MovieType.SERIAL -> {
-                val hasSavedPosition = saveData.movieDbId != null && saveData.time > 0
-                val savedSeason = saveData.seasonPosition.coerceAtLeast(0)
-                val savedEpisode = saveData.episodePosition.coerceAtLeast(0)
-
-                // Проверяем, выбрал ли пользователь тот же эпизод что сохранён
-                val sameAsSaved = argsSeason == savedSeason && argsEpisode == savedEpisode
-
-                when {
-                    // Нет сохранённой позиции - начинаем сначала
-                    !hasSavedPosition -> Triple(
-                        argsSeason.coerceAtLeast(0),
-                        argsEpisode.coerceAtLeast(0),
-                        0L
-                    )
-
-                    // Пользователь выбрал ТОТ ЖЕ эпизод что сохранён - продолжаем с времени
-                    sameAsSaved -> Triple(
-                        savedSeason,
-                        savedEpisode,
-                        saveData.time
-                    )
-
-                    // Пользователь выбрал ДРУГОЙ эпизод - начинаем сначала (с time=0)
-                    else -> Triple(
-                        argsSeason.coerceAtLeast(0),
-                        argsEpisode.coerceAtLeast(0),
-                        0L
-                    )
-                }
-            }
-
-            else -> Triple(0, 0, 0L)
-        }
-    }
 
     fun saveMoviePosition(
         dbId: Long?,
@@ -319,72 +262,43 @@ private fun resolvePosition(
         serialEpisode: SerialEpisode?,
     ) {
         val state = _uiState.value
+        val movie = state.movie ?: run {
+            viewModelScope.launch { _back.emit(Unit) }
+            return
+        }
         val excludeUrls = state.excludeUrls.toMutableSet()
 
         listOfNotNull(errorUrl, currentUrl)
             .filter { it.isNotBlank() }
             .forEach { excludeUrls.add(it) }
 
-        var nextCinemaUrl: String? = null
-        var hasAnyUrls = false
-
-        when (state.movie?.type) {
-            MovieType.CINEMA -> {
-                nextCinemaUrl = state.movie.getAllCinemaUrls().firstOrNull {
-                    it !in excludeUrls && it.isNotBlank()
-                }
-                hasAnyUrls = !nextCinemaUrl.isNullOrBlank()
-            }
-
-            MovieType.SERIAL -> {
-                if (serialEpisode != null) {
-                    nextCinemaUrl = when {
-                        serialEpisode.dash.isNotBlank() && serialEpisode.dash !in excludeUrls -> serialEpisode.dash
-                        serialEpisode.hls.isNotBlank() && serialEpisode.hls !in excludeUrls -> serialEpisode.hls
-                        else -> null
-                    }
-                }
-
-                hasAnyUrls = nextCinemaUrl != null ||
-                        state.movie.seasons.any { season ->
-                            season.episodes.any { ep ->
-                                (ep.hls.isNotBlank() && ep.hls !in excludeUrls) ||
-                                        (ep.dash.isNotBlank() && ep.dash !in excludeUrls)
-                            }
-                        }
-            }
-
-            else -> {}
+        val candidates = when (movie.type) {
+            MovieType.CINEMA -> movie.getAllCinemaUrls()
+            MovieType.SERIAL -> listOfNotNull(serialEpisode?.dash, serialEpisode?.hls)
+            else -> emptyList()
         }
+            .filter { it.isNotBlank() && it !in excludeUrls }
+            .distinct()
 
-        if (hasAnyUrls) {
-            _toast.trySend(ResourceString(R.string.try_open_next_link))
-            _uiState.value = state.copy(
-                path = nextCinemaUrl,
-                excludeUrls = excludeUrls,
-                version = state.version + 1,
-            )
-        } else if (state.movie?.let { movie ->
-                when (movie.type) {
-                    MovieType.CINEMA -> movie.getAllCinemaUrls().all { it.isBlank() }
-                    MovieType.SERIAL -> movie.seasons.all { season ->
-                        season.episodes.all { ep -> ep.hls.isBlank() && ep.dash.isBlank() }
-                    }
-
-                    else -> true
-                }
-            } == true
-        ) {
+        if (candidates.isEmpty()) {
+            // Все источники перебраны (или они просрочены): без свежих ссылок
+            // перебор по кругу бесполезен — просим перепарсить карточку.
             _toast.trySend(ResourceString(R.string.update_available_title))
             viewModelScope.launch {
                 _requestUpdate.emit(Unit)
             }
-        } else {
-            _toast.trySend(ResourceString(R.string.no_any_links_to_open))
-            viewModelScope.launch {
-                _back.emit(Unit)
-            }
+            return
         }
+
+        // Сначала пробуем свежую по подписи ссылку, затем оставшиеся (старые HLS
+        // на CDN ещё могут работать). Ошибка на текущей ссылке уже исключена.
+        val nextUrl = candidates.firstOrNull { !it.isExpiredSignedUrl() } ?: candidates.first()
+        _toast.trySend(ResourceString(R.string.try_open_next_link))
+        _uiState.value = state.copy(
+            path = nextUrl,
+            excludeUrls = excludeUrls,
+            version = state.version + 1,
+        )
     }
 
     fun updateResizeModeIndex(resizeModeIndex: Int) {

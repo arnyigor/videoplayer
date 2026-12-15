@@ -36,6 +36,7 @@ import androidx.core.widget.doAfterTextChanged
     import com.arny.mobilecinema.databinding.FDetailsBinding
     import com.arny.mobilecinema.domain.models.Movie
     import com.arny.mobilecinema.domain.models.MovieDownloadedData
+    import com.arny.mobilecinema.domain.models.MovieFreshness
     import com.arny.mobilecinema.domain.models.MovieType
     import com.arny.mobilecinema.domain.models.PrefsConstants
     import com.arny.mobilecinema.domain.models.RequestDownloadFile
@@ -80,7 +81,6 @@ import com.arny.mobilecinema.presentation.utils.navigateSafely
         private companion object {
         /** Тег диагностики цепочки запуска (§4.2). */
         private const val TAG_PLAY = "PlayChain"
-            const val AUTO_UPDATE_MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000
         }
 
         private val args: DetailsFragmentArgs by navArgs()
@@ -286,6 +286,10 @@ override fun onResume() {
 
             // Обновляем статус загрузки (download), но НЕ перезаписываем позицию
             viewModel.refreshDownloadStatus()
+            // Вернулись из плеера спустя время или после фонового обновления карточки:
+            // перечитываем карточку из БД и проверяем свежесть ссылок.
+            if (currentMovie != null) viewModel.handleEvent(DetailsEvent.LoadMovie)
+            currentMovie?.let { requestAutoUpdateIfNeeded(it) }
         }
 
         override fun onPause() {
@@ -514,6 +518,7 @@ override fun onResume() {
 
                 // Обновляем список эпизодов для выбранного сезона
                 val episodes = movie.seasons
+                    .sortedBy { it.id }
                     .getOrNull(currentSeasonPosition)
                     ?.episodes.orEmpty()
                 episodesTracksAdapter?.clear()
@@ -574,6 +579,12 @@ override fun onResume() {
             updateSpinData(movie)
             initUI(movie)
             initButtons(movie)
+            if (!movie.isDataOutdated()) {
+                // Обновление могло завершиться, пока экран был на паузе (broadcast не дошёл).
+                isAutoUpdateRunning = false
+                autoUpdateRequestedForUrl = null
+                setAutoUpdateIndicatorVisible(false)
+            }
             requestAutoUpdateIfNeeded(movie)
         }
 
@@ -590,10 +601,7 @@ override fun onResume() {
             requestMovieUpdate(pageUrl)
         }
 
-        private fun Movie.isDataOutdated(): Boolean {
-            val fetchedAt = info.detailsFetchedAt
-            return fetchedAt <= 0L || System.currentTimeMillis() - fetchedAt > AUTO_UPDATE_MAX_AGE_MS
-        }
+        private fun Movie.isDataOutdated(): Boolean = MovieFreshness.isOutdated(this)
 
         private fun Movie.hasPlayableLinks(): Boolean =
             PlayStartResolver.sources(this).isNotEmpty()
@@ -934,8 +942,8 @@ override fun onResume() {
 
         private fun fillSpinners(movie: Movie?) {
             with(binding) {
-                val seasons = movie?.seasons.orEmpty()
-                val seasonsList = sortSeasons(seasons)
+                val seasons = movie?.seasons.orEmpty().sortedBy { it.id }
+                val seasonsList = seasons.map { getSeasonTitle(it) }
 
                 if (seasonsList.isNotEmpty()) {
                     spinSeasons.updateSpinnerItems(seasonsChangeListener)
@@ -944,6 +952,8 @@ override fun onResume() {
                     spinSeasons.setSelection(currentSeasonPosition, false)
 
                     spinEpisodes.updateSpinnerItems(episodesChangeListener)
+                    // Список сезонов отсортирован по id; серии берём из того же порядка,
+                    // иначе позиция спиннера указывала на другой сезон.
                     val episodes = seasons.getOrNull(currentSeasonPosition)?.episodes.orEmpty()
                     episodesTracksAdapter?.clear()
                     episodesTracksAdapter?.addAll(sortEpisodes(episodes))
@@ -1383,6 +1393,10 @@ override fun onResume() {
                             "movie" to movie,
                             "seasonIndex" to currentSeasonPosition,
                             "episodeIndex" to currentEpisodePosition,
+                            "playableId" to movie.legacyPlayableRef(
+                                currentSeasonPosition,
+                                currentEpisodePosition
+                            )?.id?.value.orEmpty(),
                             "playId" to playId
                         )
                     )
@@ -1438,6 +1452,7 @@ override fun onResume() {
                 when (intent.getStringExtra(AppConstants.ACTION_UPDATE_STATUS)) {
                     AppConstants.ACTION_UPDATE_STATUS_COMPLETE_SUCCESS -> {
                         isAutoUpdateRunning = false
+                        autoUpdateRequestedForUrl = null
                         setAutoUpdateIndicatorVisible(false)
                         updatePlayButtonEnabled()
                         viewModel.handleEvent(DetailsEvent.LoadMovie)
@@ -1445,6 +1460,7 @@ override fun onResume() {
 
                     AppConstants.ACTION_UPDATE_STATUS_COMPLETE_ERROR -> {
                         isAutoUpdateRunning = false
+                        autoUpdateRequestedForUrl = null
                         setAutoUpdateIndicatorVisible(false)
                         updatePlayButtonEnabled()
                         // Системное уведомление живёт только пока жив сервис: итог дублируем тостом.
@@ -1457,6 +1473,7 @@ override fun onResume() {
 
                     AppConstants.ACTION_UPDATE_STATUS_CANCELLED -> {
                         isAutoUpdateRunning = false
+                        autoUpdateRequestedForUrl = null
                         setAutoUpdateIndicatorVisible(false)
                         updatePlayButtonEnabled()
                     }
@@ -1466,7 +1483,12 @@ override fun onResume() {
 
         /** Завершение разбора относится к карточке, открытой на этом экране. */
         private fun isUpdateForCurrentMovie(intent: Intent): Boolean {
-            val updatedMovieId = intent.getLongExtra("EXTRA_MOVIE_ID", -1L)
+            val updatedPageUrl = intent.getStringExtra(AppConstants.EXTRA_MOVIE_PAGE_URL).orEmpty()
+            if (updatedPageUrl.isNotBlank()) {
+                val currentPageUrl = currentMovie?.pageUrl.orEmpty()
+                return currentPageUrl.isBlank() || currentPageUrl == updatedPageUrl
+            }
+            val updatedMovieId = intent.getLongExtra(AppConstants.EXTRA_MOVIE_ID, -1L)
             if (updatedMovieId <= 0L) return true
             val currentId = currentMovie?.movieId?.toLong() ?: return true
             return currentId <= 0L || currentId == updatedMovieId

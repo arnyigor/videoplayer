@@ -873,7 +873,7 @@ private suspend fun getCinemaUrlData(
 
         return CinemaUrlData(
             cinemaUrl = cinemaUrl,
-            hdUrl = hdUrl,
+            hdUrl = dedupeHdSources(cinemaUrl, hdUrl),
         )
     }
 

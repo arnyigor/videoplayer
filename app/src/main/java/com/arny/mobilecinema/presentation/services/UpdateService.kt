@@ -104,6 +104,12 @@
         }
     }
 
+    /** Относительный ключ карточки (`films/123` / `serials/123`) из абсолютного или относительного URL. */
+    internal fun extractMoviePageUrl(url: String?): String? =
+        Regex("""(films|serials)/(\d+)""").find(url.orEmpty())?.let {
+            "${it.groupValues[1]}/${it.groupValues[2]}"
+        }
+
     internal fun getUpdateBaseUrl(entryPointBaseUrl: String, savedBaseUrl: String): String {
         val normalizedEntryPointBaseUrl = entryPointBaseUrl.trim().trimEnd('/')
         if (normalizedEntryPointBaseUrl.startsWith("http://", ignoreCase = true) ||
@@ -256,6 +262,7 @@
             // Свои значения на каждый запуск: параллельные разборы не должны перетирать друг друга.
             val url = intent?.getStringExtra(SERVICE_PARAM_UPDATE_URL)
             val background = isBackgroundUpdate(intent)
+            val pageUrl = extractMoviePageUrl(url).orEmpty()
             activeUrlParses++
             lifecycleScope.launch {
                 try {
@@ -273,7 +280,7 @@
                     )
                 } catch (e: Exception) {
                     e.printStackTrace()
-                    updateCompleteWithError(background = background)
+                    updateCompleteWithError(background = background, pageUrl = pageUrl)
                 } finally {
                     activeUrlParses--
                 }
@@ -291,19 +298,17 @@
             val normalizedUrl = normalizeUpdateUrl(url)
 
             // --- 1. Парсим movieId из URL ------------------------------------
-            val movieId = Regex("""/(films|serials)/(\d+)""")
-                .find(normalizedUrl)
-                ?.groups?.get(2)
-                ?.value
-                ?.toLongOrNull()
+            val match = Regex("""/(films|serials)/(\d+)""").find(normalizedUrl)
+            val movieId = match?.groups?.get(2)?.value?.toLongOrNull()
                 ?: throw DataThrowable(R.string.url_is_empty)
+            val pageUrl = "${match.groups[1]?.value}/${match.groups[2]?.value}"
 
             val caption = movieTitle.ifBlank { normalizedUrl.substringAfterLast('/') }
             var finished = false
             fun finish(success: Boolean) {
                 if (finished) return
                 finished = true
-                lifecycleScope.launch { updateComplete(success, movieId, background) }
+                lifecycleScope.launch { updateComplete(success, movieId, background, pageUrl = pageUrl) }
             }
 
             // Сетевой/разборочный сбой раньше оставлял сервис и спиннер деталей навсегда:
@@ -323,7 +328,7 @@
                             if (result.complete && !result.success) {
                                 notifyUpdateFailed(caption, result.progress[UpdateType.LINK])
                             }
-                            handleProgress(result.progress, result, movieId, background)
+                            handleProgress(result.progress, result, movieId, background, pageUrl)
                             // Завершение уже обработано выше — вторая попытка не нужна.
                             if (result.complete) finished = true
                         }
@@ -366,6 +371,7 @@
             result: LoadingData,
             movieId: Long = 0L,
             background: Boolean = false,
+            pageUrl: String = "",
         ) {
             for ((key, value) in progressMap.entries) {
                 when (key) {
@@ -375,7 +381,7 @@
                         if (movie != null && result.complete) {
                             // 2️⃣ основной лог – запись о завершении обновления конкретного фильма
                             Timber.tag(TAG).d("handleProgress: Movie update complete: %s", movie)
-                            updateComplete(result.success, movieId, background)
+                            updateComplete(result.success, movieId, background, pageUrl = pageUrl)
                         }
                     }
 
@@ -426,6 +432,7 @@
             movieId: Long = 0L,
             background: Boolean = false,
             catalog: Boolean = false,
+            pageUrl: String = "",
         ) {
             // КЛЮЧЕВОЕ ИСПРАВЛЕНИЕ: Если корутину отменили, просто выходим
             if (!currentCoroutineContext().isActive) return
@@ -452,7 +459,8 @@
                         AppConstants.ACTION_UPDATE_STATUS_COMPLETE_ERROR
                     }
                 )
-                putLong("EXTRA_MOVIE_ID", movieId)
+                putLong(AppConstants.EXTRA_MOVIE_ID, movieId)
+                putString(AppConstants.EXTRA_MOVIE_PAGE_URL, pageUrl)
                 putBoolean(
                     AppConstants.SERVICE_PARAM_UPDATE_BACKGROUND,
                     background
@@ -727,6 +735,7 @@
             movieId: Long = 0L,
             background: Boolean = false,
             catalog: Boolean = false,
+            pageUrl: String = "",
         ) {
             // КЛЮЧЕВОЕ ИСПРАВЛЕНИЕ: Если корутину отменили, просто выходим
             if (!currentCoroutineContext().isActive) return
@@ -736,7 +745,8 @@
                     AppConstants.ACTION_UPDATE_STATUS,
                     AppConstants.ACTION_UPDATE_STATUS_COMPLETE_ERROR
                 )
-                putLong("EXTRA_MOVIE_ID", movieId)
+                putLong(AppConstants.EXTRA_MOVIE_ID, movieId)
+                putString(AppConstants.EXTRA_MOVIE_PAGE_URL, pageUrl)
                 putBoolean(
                     AppConstants.SERVICE_PARAM_UPDATE_BACKGROUND,
                     background

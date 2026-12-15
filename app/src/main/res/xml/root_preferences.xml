@@ -34,6 +34,14 @@
         app:iconSpaceReserved="false"
         app:title="@string/pref_catalog">
 
+        <SwitchPreferenceCompat
+            android:defaultValue="true"
+            android:key="@string/pref_key_background_sync"
+            android:summary="@string/pref_summary_background_sync"
+            android:title="@string/pref_title_background_sync"
+            app:iconSpaceReserved="false"
+            app:singleLineTitle="false" />
+
         <ListPreference
             android:defaultValue="0"
             android:dialogTitle="@string/pref_title_catalog_metered_limit"

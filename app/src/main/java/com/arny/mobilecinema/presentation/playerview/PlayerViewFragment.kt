@@ -4,6 +4,7 @@ package com.arny.mobilecinema.presentation.playerview
 
 import android.annotation.SuppressLint
 import android.app.PictureInPictureParams
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -58,7 +59,9 @@ import com.arny.mobilecinema.presentation.player.PlayerSource
 import com.arny.mobilecinema.presentation.player.generateLanguagesList
 import com.arny.mobilecinema.presentation.player.generateQualityList
 import com.arny.mobilecinema.presentation.player.getCinemaUrl
+import com.arny.mobilecinema.presentation.services.UpdateService
 import com.arny.mobilecinema.presentation.utils.DeviceUtils
+import com.arny.mobilecinema.presentation.utils.sendServiceMessage
 import com.arny.mobilecinema.presentation.utils.getOrientation
 import com.arny.mobilecinema.presentation.utils.initAudioManager
 import com.arny.mobilecinema.presentation.utils.isPiPAvailable
@@ -1044,6 +1047,18 @@ class PlayerViewFragment : Fragment(R.layout.f_player_view), OnPictureInPictureL
 
                 launch {
                     viewModel.requestUpdate.collectLatest {
+                        val currentMovie = viewModel.uiState.value.movie ?: movie
+                        if (currentMovie != null && currentMovie.pageUrl.isNotBlank()) {
+                            val appContext = requireContext().applicationContext
+                            appContext.sendServiceMessage(
+                                Intent(appContext, UpdateService::class.java),
+                                AppConstants.ACTION_UPDATE_BY_URL
+                            ) {
+                                putString(AppConstants.SERVICE_PARAM_UPDATE_URL, currentMovie.pageUrl)
+                                putString(AppConstants.SERVICE_PARAM_UPDATE_TITLE, currentMovie.title)
+                                putBoolean(AppConstants.SERVICE_PARAM_UPDATE_BACKGROUND, true)
+                            }
+                        }
                         findNavController().navigateUp()
                     }
                 }
@@ -1147,6 +1162,12 @@ class PlayerViewFragment : Fragment(R.layout.f_player_view), OnPictureInPictureL
                 excludeUrls = excludeUrls,
                 selectedUrl = selectedUrl
             )
+            if (currentEpisodeIndex < 0 || player?.mediaItemCount == 0) {
+                binding.progressBar.isVisible = false
+                toast(getString(R.string.video_unavailable))
+                findNavController().navigateUp()
+                return
+            }
             binding.playerView.setShowNextButton(size > 0)
             binding.playerView.setShowPreviousButton(size > 0)
 
@@ -1169,7 +1190,7 @@ class PlayerViewFragment : Fragment(R.layout.f_player_view), OnPictureInPictureL
         excludeUrls: Set<String>,
         selectedUrl: String? = null
     ): Int {
-        var currentIndexEpisode = 0
+        var currentIndexEpisode = -1
         val mediaSources = mutableListOf<MediaSource>()
 
         for ((s, season) in serialSeasons.withIndex()) {
@@ -1178,10 +1199,6 @@ class PlayerViewFragment : Fragment(R.layout.f_player_view), OnPictureInPictureL
             }
 
             for ((e, episode) in episodes.withIndex()) {
-                if (seasonIndex == s && episodeIndex == e) {
-                    currentIndexEpisode = allEpisodes.indexOf(episode).takeIf { it >= 0 } ?: 0
-                }
-
                 val preferDash = episode.dash.contains(".mpd", ignoreCase = true)
                 val isSelectedEpisode = seasonIndex == s && episodeIndex == e
                 val url = when {
@@ -1201,6 +1218,9 @@ class PlayerViewFragment : Fragment(R.layout.f_player_view), OnPictureInPictureL
                     episode = e
                 )
                 if (source != null) {
+                    // Индекс считается по реально добавленным MediaSource: если у серии
+                    // источник не создан, seekTo не должен уехать на соседнюю серию.
+                    if (isSelectedEpisode) currentIndexEpisode = mediaSources.size
                     mediaSources.add(source)
                 }
             }
@@ -1495,6 +1515,7 @@ class PlayerViewFragment : Fragment(R.layout.f_player_view), OnPictureInPictureL
                     movie = args.movie,
                     seasonIndex = args.seasonIndex,
                     episodeIndex = args.episodeIndex,
+                    requestedPlayableId = args.playableId,
                 )
             }
         }

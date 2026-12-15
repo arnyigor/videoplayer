@@ -23,6 +23,7 @@ import androidx.tv.material3.Button
 import androidx.tv.material3.Text
 import com.arny.mobilecinema.R
 import com.arny.mobilecinema.presentation.settings.CatalogSyncViewModel
+import com.arny.mobilecinema.presentation.services.CatalogSyncScheduler
 import com.arny.mobilecinema.presentation.settings.SyncResult
 import com.arny.mobilecinema.presentation.tv.ui.components.SectionHeader
 import com.arny.mobilecinema.presentation.tv.ui.components.TvFilterChip
@@ -51,6 +52,7 @@ class TvSettingsFragment : Fragment() {
                     val state by sync.state.collectAsStateWithLifecycle()
                     val autoplay by settings.autoplay.collectAsStateWithLifecycle()
                     val meteredLimit by settings.catalogMeteredLimit.collectAsStateWithLifecycle()
+                    val backgroundSync by settings.backgroundSync.collectAsStateWithLifecycle()
                     val busy = state.isChecking || state.isLoading
                     val status = when {
                         state.isChecking -> getString(R.string.pref_sync_checking)
@@ -72,6 +74,21 @@ class TvSettingsFragment : Fragment() {
                             )
                         }
                         item { Text(stringResource(R.string.pref_summary_autoplay_next), color = TvColors.TextSecondary) }
+                        item {
+                            TvFilterChip(
+                                label = stringResource(
+                                    if (backgroundSync) R.string.tv_background_sync_on
+                                    else R.string.tv_background_sync_off
+                                ),
+                                selected = backgroundSync,
+                                onClick = {
+                                    val enabled = !backgroundSync
+                                    settings.setBackgroundSync(enabled)
+                                    CatalogSyncScheduler.setEnabled(requireContext().applicationContext, enabled)
+                                },
+                            )
+                        }
+                        item { Text(stringResource(R.string.tv_background_sync_summary), color = TvColors.TextSecondary) }
                         item { Text(stringResource(R.string.pref_title_catalog_metered_limit), color = TvColors.OnBackground) }
                         item {
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {

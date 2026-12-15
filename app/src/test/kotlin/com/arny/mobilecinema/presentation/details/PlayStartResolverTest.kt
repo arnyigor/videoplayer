@@ -143,4 +143,23 @@ class PlayStartResolverTest {
             result
         )
     }
+
+    @Test
+    fun `fresh signed source is preferred over expired one`() {
+        val now = 1797481564_000L
+        val movie = testFilm(urls = emptyList()).copy(
+            cinemaUrlData = CinemaUrlData(
+                hdUrl = AnwapUrl(urls = listOf("https://o3.anwap.be/ohls/a/1700000000/expired.m3u8")),
+                cinemaUrl = AnwapUrl(urls = listOf("https://o3.anwap.be/ohls/b/4000000000/fresh.m3u8")),
+            )
+        )
+
+        val sources = PlayStartResolver.cinemaSources(movie, nowMillis = now)
+
+        assertEquals("https://o3.anwap.be/ohls/b/4000000000/fresh.m3u8", sources.first().url)
+        assertEquals(
+            "https://o3.anwap.be/ohls/b/4000000000/fresh.m3u8",
+            (PlayStartResolver.resolve(movie, selectedIndex = 0) as PlayStart.Ready).source.url
+        )
+    }
 }

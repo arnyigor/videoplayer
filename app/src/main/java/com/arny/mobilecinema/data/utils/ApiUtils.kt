@@ -55,8 +55,16 @@ fun String.getWithDomain(location: String): String {
 sealed class ConnectionType(open val speedKbps: Int) {
     object NONE : ConnectionType(0)
     data class MOBILE(override val speedKbps: Int) : ConnectionType(speedKbps)
-    data class WIFI(override val speedKbps: Int) : ConnectionType(speedKbps)
-    data class ETHERNET(override val speedKbps: Int) : ConnectionType(speedKbps)
+    data class WIFI(
+        override val speedKbps: Int,
+        val isMetered: Boolean = false,
+    ) : ConnectionType(speedKbps)
+
+    data class ETHERNET(
+        override val speedKbps: Int,
+        val isMetered: Boolean = false,
+    ) : ConnectionType(speedKbps)
+
     data class VPN(
         override val speedKbps: Int,
         val isMetered: Boolean = true,
@@ -73,17 +81,17 @@ fun getConnectionType(context: Context): ConnectionType {
         return ConnectionType.NONE
     }
     val downSpeedKbps = capabilities.linkDownstreamBandwidthKbps
+    val isMetered = !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
 
     return when {
         capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ->
-            ConnectionType.VPN(downSpeedKbps,
-                isMetered = !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED))
+            ConnectionType.VPN(downSpeedKbps, isMetered = isMetered)
 
         capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ->
-            ConnectionType.ETHERNET(downSpeedKbps)
+            ConnectionType.ETHERNET(downSpeedKbps, isMetered = isMetered)
 
         capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ->
-            ConnectionType.WIFI(downSpeedKbps)
+            ConnectionType.WIFI(downSpeedKbps, isMetered = isMetered)
 
         capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ->
             ConnectionType.MOBILE(downSpeedKbps)
@@ -93,8 +101,8 @@ fun getConnectionType(context: Context): ConnectionType {
 }
 
 fun ConnectionType.allowsUnmeteredOperations(): Boolean = when (this) {
-    is ConnectionType.WIFI,
-    is ConnectionType.ETHERNET -> true
+    is ConnectionType.WIFI -> !isMetered
+    is ConnectionType.ETHERNET -> !isMetered
     is ConnectionType.VPN -> !isMetered
     else -> false
 }

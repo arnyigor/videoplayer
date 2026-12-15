@@ -47,4 +47,11 @@ class UpdateServiceUrlTest {
 
         assertEquals("https://fallback.example", url)
     }
+
+    @Test
+    fun `extractMoviePageUrl keeps film and serial type separate`() {
+        assertEquals("films/1803", extractMoviePageUrl("https://mm.anwap.media/films/1803"))
+        assertEquals("serials/1803", extractMoviePageUrl("serials/1803"))
+        assertEquals(null, extractMoviePageUrl("https://mm.anwap.media/"))
+    }
 }

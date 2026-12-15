@@ -22,4 +22,7 @@ object PrefsConstants {
 
     /** Показывали ли уже системный запрос уведомлений (Android 13+); повторно не спрашиваем. */
     const val PREF_KEY_NOTIFICATION_PROMPT_SHOWN = "pref_notification_prompt_shown"
+
+    /** Фоновое суточное обновление каталога (Wi-Fi + зарядка на телефоне); по умолчанию включено. */
+    const val PREF_KEY_BACKGROUND_SYNC = "pref_background_sync"
 }

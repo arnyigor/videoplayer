@@ -59,10 +59,6 @@ class DataUpdateInteractorImpl constructor(
      * Без настроенного baseUrl сайт недоступен: авто-обновление давало шумное
      * уведомление и тост «Обновление не завершено» при каждом запуске.
      */
-    /**
-     * Без настроенного baseUrl сайт недоступен: авто-обновление давало при запуске
-     * уведомление «Загрузка базы фильмов…» и тост об ошибке.
-     */
     override suspend fun isAutoUpdateAllowed(): Boolean =
         prefs.get<String>(PrefsConstants.BASE_URL).orEmpty().isNotBlank() &&
             repository.isAutoUpdateAllowed()

@@ -19,12 +19,16 @@ import androidx.preference.EditTextPreference
 import androidx.preference.SwitchPreferenceCompat
 import com.arny.mobilecinema.BuildConfig
 import com.arny.mobilecinema.R
+import com.arny.mobilecinema.data.repository.prefs.Prefs
 import com.arny.mobilecinema.domain.interactors.update.CatalogUpdatePhase
+import com.arny.mobilecinema.domain.models.PrefsConstants
+import com.arny.mobilecinema.presentation.services.CatalogSyncScheduler
 import com.arny.mobilecinema.presentation.utils.alertDialog
 import com.arny.mobilecinema.presentation.utils.toast
 import java.text.NumberFormat
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import org.koin.android.ext.android.inject
 import org.koin.androidx.viewmodel.ext.android.viewModel
 import org.koin.core.component.KoinComponent
 
@@ -39,6 +43,7 @@ import org.koin.core.component.KoinComponent
 class SettingsFragment : PreferenceFragmentCompat(), KoinComponent {
 
     private val syncViewModel: CatalogSyncViewModel by viewModel()
+    private val prefs: Prefs by inject()
 
     /** Последняя дата, для которой уже показали диалог: не повторяем один и тот же вопрос. */
     private var shownUpdateDate: String? = null
@@ -124,6 +129,15 @@ class SettingsFragment : PreferenceFragmentCompat(), KoinComponent {
     }
 
     private fun setupCatalogSync() {
+        findPreference<SwitchPreferenceCompat>(getString(R.string.pref_key_background_sync))?.let { sync ->
+            sync.isChecked = CatalogSyncScheduler.isEnabled(prefs)
+            sync.setOnPreferenceChangeListener { _, newValue ->
+                val enabled = newValue as? Boolean ?: return@setOnPreferenceChangeListener false
+                prefs.put(PrefsConstants.PREF_KEY_BACKGROUND_SYNC, enabled)
+                CatalogSyncScheduler.setEnabled(requireContext().applicationContext, enabled)
+                true
+            }
+        }
         findPreference<Preference>(getString(R.string.pref_key_sync_check))
             ?.setOnPreferenceClickListener {
                 shownUpdateDate = null

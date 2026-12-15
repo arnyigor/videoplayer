@@ -31,6 +31,7 @@ import com.arny.mobilecinema.R
 import com.arny.mobilecinema.data.repository.AppConstants
 import com.arny.mobilecinema.data.repository.prefs.Prefs
 import com.arny.mobilecinema.domain.models.Movie
+import com.arny.mobilecinema.domain.models.MovieFreshness
 import com.arny.mobilecinema.domain.models.MovieType
 import com.arny.mobilecinema.domain.models.PrefsConstants
 import com.arny.mobilecinema.presentation.services.UpdateService
@@ -62,7 +63,6 @@ class TvComposeDetailsFragment : Fragment(), KoinComponent {
 
     companion object {
         const val ARG_MOVIE_ID = "movieId"
-        private const val AUTO_UPDATE_MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000
     }
 
     private val viewModel: TvDetailsViewModel by viewModel()
@@ -105,11 +105,12 @@ class TvComposeDetailsFragment : Fragment(), KoinComponent {
                     }
                 }
 
-                LaunchedEffect(movie?.dbId, movie?.info?.detailsFetchedAt) {
+                val outdated = movie?.let { MovieFreshness.isOutdated(it) } ?: false
+                LaunchedEffect(movie?.dbId, movie?.info?.detailsFetchedAt, outdated) {
                     val loaded = movie ?: return@LaunchedEffect
                     val pageUrl = loaded.pageUrl
                     if (pageUrl.isBlank() || autoUpdateRequestedForUrl == pageUrl) return@LaunchedEffect
-                    if (!isDataOutdated(loaded) && hasPlayableLinks(loaded)) return@LaunchedEffect
+                    if (!outdated && hasPlayableLinks(loaded)) return@LaunchedEffect
                     autoUpdateRequestedForUrl = pageUrl
                     showUpdateDialog(loaded)
                 }
@@ -208,11 +209,6 @@ class TvComposeDetailsFragment : Fragment(), KoinComponent {
 
     private fun showPleaseWait() {
         Toast.makeText(requireContext(), R.string.please_wait, Toast.LENGTH_SHORT).show()
-    }
-
-    private fun isDataOutdated(movie: Movie): Boolean {
-        val fetchedAt = movie.info.detailsFetchedAt
-        return fetchedAt <= 0L || System.currentTimeMillis() - fetchedAt > AUTO_UPDATE_MAX_AGE_MS
     }
 
     private fun hasPlayableLinks(movie: Movie): Boolean = when (movie.type) {
@@ -334,6 +330,7 @@ class TvComposeDetailsFragment : Fragment(), KoinComponent {
                 AppConstants.ACTION_UPDATE_STATUS_COMPLETE_SUCCESS -> {
                     isUpdating = false
                     updatePercent = -1
+                    autoUpdateRequestedForUrl = null
                     Toast.makeText(requireContext(), R.string.update_finished_success, Toast.LENGTH_LONG).show()
                     viewModel.retry()
                 }
@@ -341,6 +338,7 @@ class TvComposeDetailsFragment : Fragment(), KoinComponent {
                 AppConstants.ACTION_UPDATE_STATUS_COMPLETE_ERROR -> {
                     isUpdating = false
                     updatePercent = -1
+                    autoUpdateRequestedForUrl = null
                     // То же сообщение, что на мобиле: название карточки и что локальные ссылки живы.
                     val errorMsg = intent.getStringExtra("error_message")
                         ?: getString(
@@ -353,6 +351,7 @@ class TvComposeDetailsFragment : Fragment(), KoinComponent {
                 AppConstants.ACTION_UPDATE_STATUS_CANCELLED -> {
                     isUpdating = false
                     updatePercent = -1
+                    autoUpdateRequestedForUrl = null
                     Toast.makeText(requireContext(), R.string.update_canceled, Toast.LENGTH_LONG).show()
                 }
             }

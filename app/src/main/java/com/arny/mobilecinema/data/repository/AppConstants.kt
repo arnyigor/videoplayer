@@ -47,6 +47,10 @@ object AppConstants {
     const val SERVICE_PARAM_DOWNLOAD_TYPE = "SERVICE_PARAM_DOWNLOAD_TYPE"
     const val SERVICE_PARAM_UPDATE_URL = "SERVICE_PARAM_UPDATE_URL"
 
+    /** Идентификаторы карточки в broadcast завершения разбора (id — сайтовый, не dbId). */
+    const val EXTRA_MOVIE_ID = "EXTRA_MOVIE_ID"
+    const val EXTRA_MOVIE_PAGE_URL = "EXTRA_MOVIE_PAGE_URL"
+
     /** Название карточки для уведомления: без него пользователь видел «Обновление \"Ошибка 404\"». */
     const val SERVICE_PARAM_UPDATE_TITLE = "SERVICE_PARAM_UPDATE_TITLE"
 

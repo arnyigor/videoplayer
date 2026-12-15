@@ -198,6 +198,10 @@
                 android:name="episodeIndex"
                 app:argType="integer"
                 android:defaultValue="0" />
+        <argument
+                android:name="playableId"
+                app:argType="string"
+                android:defaultValue="" />
         <action
                 android:id="@+id/action_nav_player_view_to_nav_details"
                 app:destination="@id/nav_details"

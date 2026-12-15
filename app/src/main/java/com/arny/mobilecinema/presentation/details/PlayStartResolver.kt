@@ -5,6 +5,7 @@ import com.arny.mobilecinema.domain.models.Movie
 import com.arny.mobilecinema.domain.models.MovieType
 import com.arny.mobilecinema.domain.models.SerialEpisode
 import com.arny.mobilecinema.domain.models.SerialSeason
+import com.arny.mobilecinema.domain.models.isExpiredSignedUrl
 
 /**
  * Источник воспроизведения: качество («HD»/«SD») и адрес.
@@ -77,26 +78,41 @@ object PlayStartResolver {
         else -> emptyList()
     }
 
-    /** HD-ссылки идут первыми: так выбирал и прежний экран деталей. */
-    fun cinemaSources(movie: Movie): List<PlaySource> {
+    /**
+     * HD-ссылки идут первыми: так выбирал и прежний экран деталей.
+     * Внутри группы свежие по подписи ссылки идут раньше просроченных: у сайта
+     * MP4-токены живут ~36 часов, и старый источник не должен выбираться первым,
+     * если есть рабочий свежий.
+     */
+    fun cinemaSources(
+        movie: Movie,
+        nowMillis: Long = System.currentTimeMillis(),
+    ): List<PlaySource> {
         val data = movie.cinemaUrlData ?: return emptyList()
         val hdUrls = data.hdUrl?.urls.orEmpty().filter { it.isNotBlank() }
         val cinemaUrls = data.cinemaUrl?.urls.orEmpty().filter { it.isNotBlank() }
-        return (hdUrls + cinemaUrls).distinct().map { url ->
-            PlaySource(if (url in hdUrls) QUALITY_HD else QUALITY_SD, url)
-        }
+        return (hdUrls + cinemaUrls)
+            .distinct()
+            .mapIndexed { index, url ->
+                Triple(if (url in hdUrls) QUALITY_HD else QUALITY_SD, url, index)
+            }
+            .sortedWith(compareBy({ it.second.isExpiredSignedUrl(nowMillis) }, { it.third }))
+            .map { PlaySource(it.first, it.second) }
     }
 
     fun serialSources(
         movie: Movie,
         seasonPosition: Int,
         episodePosition: Int,
+        nowMillis: Long = System.currentTimeMillis(),
     ): List<PlaySource> {
         val episode = episodeAt(movie, seasonPosition, episodePosition) ?: return emptyList()
         return listOf(QUALITY_HD to episode.dash, QUALITY_SD to episode.hls)
             .filter { (_, url) -> url.isNotBlank() }
             .distinctBy { (_, url) -> url }
-            .map { (quality, url) -> PlaySource(quality, url) }
+            .mapIndexed { index, (quality, url) -> Triple(quality, url, index) }
+            .sortedWith(compareBy({ it.second.isExpiredSignedUrl(nowMillis) }, { it.third }))
+            .map { (quality, url, _) -> PlaySource(quality, url) }
     }
 
     fun episodeAt(

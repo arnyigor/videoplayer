@@ -28,4 +28,12 @@ class ConnectionTypePolicyTest {
         assertFalse(ConnectionType.MOBILE(10_000).allowsUnmeteredOperations())
         assertFalse(ConnectionType.NONE.allowsUnmeteredOperations())
     }
+
+    @Test
+    fun `metered wifi and ethernet do not allow automatic downloads`() {
+        assertFalse(ConnectionType.WIFI(100_000, isMetered = true).allowsUnmeteredOperations())
+        assertFalse(ConnectionType.ETHERNET(100_000, isMetered = true).allowsUnmeteredOperations())
+        assertTrue(ConnectionType.WIFI(100_000, isMetered = false).allowsUnmeteredOperations())
+        assertTrue(ConnectionType.ETHERNET(100_000, isMetered = false).allowsUnmeteredOperations())
+    }
 }

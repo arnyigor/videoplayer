@@ -4,6 +4,9 @@
 package com.arny.mobilecinema.presentation.tv.player
 
 import android.app.AlertDialog
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -20,6 +23,7 @@ import androidx.navigation.fragment.findNavController
 import androidx.navigation.fragment.navArgs
 import com.arny.mobilecinema.R
 import com.arny.mobilecinema.data.models.DataResult
+import com.arny.mobilecinema.data.repository.AppConstants
 import com.arny.mobilecinema.data.utils.findByGroup
 import com.arny.mobilecinema.data.utils.getErrorUrl
 import com.arny.mobilecinema.databinding.FTvPlayerBinding
@@ -28,8 +32,10 @@ import com.arny.mobilecinema.data.repository.playback.PlaybackProgressStore
 import com.arny.mobilecinema.domain.interactors.history.HistoryInteractor
 import com.arny.mobilecinema.domain.interactors.movies.MoviesInteractor
 import com.arny.mobilecinema.domain.models.Movie
+import com.arny.mobilecinema.domain.models.MovieFreshness
 import com.arny.mobilecinema.domain.models.MovieType
 import com.arny.mobilecinema.domain.models.PrefsConstants
+import com.arny.mobilecinema.domain.models.isExpiredSignedUrl
 import com.arny.mobilecinema.domain.models.SerialEpisode
 import com.arny.mobilecinema.domain.models.SerialSeason
 import com.arny.mobilecinema.domain.playback.NextEpisodeResolver
@@ -42,7 +48,11 @@ import com.arny.mobilecinema.presentation.player.PlayerSource
 import com.arny.mobilecinema.presentation.player.getCinemaUrl
 import com.arny.mobilecinema.presentation.player.getAllCinemaUrls
 import com.arny.mobilecinema.presentation.playerview.PlayerViewModel
+import com.arny.mobilecinema.presentation.services.UpdateService
+import com.arny.mobilecinema.presentation.utils.registerLocalReceiver
+import com.arny.mobilecinema.presentation.utils.sendServiceMessage
 import com.arny.mobilecinema.presentation.utils.toast
+import com.arny.mobilecinema.presentation.utils.unregisterLocalReceiver
 import androidx.media3.common.C
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.Tracks
@@ -138,6 +148,7 @@ class TvPlayerFragment : Fragment(), KoinComponent {
     /** Объект, которому принадлежит текущий интервал учёта времени (см. startPlaybackProgressTracking). */
     private var trackingRef: PlayableRef? = null
     private var mediaLoaded = false
+    private var pendingUpdateMovieId: Long? = null
     private var tvExcludeUrls: Set<String> = emptySet()
     private var nextEpisodeRef: PlayableRef? = null
     private var nextEpisodeJob: Job? = null
@@ -158,7 +169,45 @@ class TvPlayerFragment : Fragment(), KoinComponent {
         initPlayer()
         initControls()
         setupDpadListener()
+        registerLocalReceiver(AppConstants.ACTION_UPDATE_STATUS, updateReceiver)
         loadContent()
+    }
+
+    private val updateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val movieId = pendingUpdateMovieId ?: return
+            when (intent?.getStringExtra(AppConstants.ACTION_UPDATE_STATUS)) {
+                AppConstants.ACTION_UPDATE_STATUS_COMPLETE_SUCCESS -> {
+                    pendingUpdateMovieId = null
+                    mediaLoaded = false
+                    tvExcludeUrls = emptySet()
+                    loadMovieAndPlay(movieId)
+                }
+
+                AppConstants.ACTION_UPDATE_STATUS_COMPLETE_ERROR -> {
+                    pendingUpdateMovieId = null
+                    showError(getString(R.string.update_movie_failed_toast, currentMovie?.title.orEmpty()))
+                }
+
+                AppConstants.ACTION_UPDATE_STATUS_CANCELLED -> {
+                    pendingUpdateMovieId = null
+                    showError(getString(R.string.update_canceled))
+                }
+            }
+        }
+    }
+
+    /** Подписанные ссылки сайта истекли: перепарсиваем карточку и запускаем после успеха. */
+    private fun requestMovieUpdate(movie: Movie) {
+        val appContext = requireContext().applicationContext
+        appContext.sendServiceMessage(
+            Intent(appContext, UpdateService::class.java),
+            AppConstants.ACTION_UPDATE_BY_URL,
+        ) {
+            putString(AppConstants.SERVICE_PARAM_UPDATE_URL, movie.pageUrl)
+            putString(AppConstants.SERVICE_PARAM_UPDATE_TITLE, movie.title)
+            putBoolean(AppConstants.SERVICE_PARAM_UPDATE_BACKGROUND, true)
+        }
     }
 
     override fun onPause() {
@@ -179,6 +228,7 @@ class TvPlayerFragment : Fragment(), KoinComponent {
         trackDialog = null
         qualityDialog?.dismiss()
         qualityDialog = null
+        unregisterLocalReceiver(updateReceiver)
         hideHandler.removeCallbacks(hideRunnable)
         hideHandler.removeCallbacks(hideSeekPreviewRunnable)
         mediaSession?.release()
@@ -886,8 +936,16 @@ class TvPlayerFragment : Fragment(), KoinComponent {
                         Timber.w("loadMovieAndPlay: Media already loaded, ignoring new data")
                         return@launch
                     }
-                    mediaLoaded = true
                     val movie = result.result
+                    if (MovieFreshness.hasOnlyExpiredSources(movie) && movie.pageUrl.isNotBlank()) {
+                        currentMovie = movie
+                        pendingUpdateMovieId = movieId
+                        showLoading(true)
+                        toast(getString(R.string.update_started))
+                        requestMovieUpdate(movie)
+                        return@launch
+                    }
+                    mediaLoaded = true
                     currentMovie = movie
                     Timber.d("loadMovieAndPlay: Movie loaded successfully. Title: ${movie.title}")
                     addToHistory(movieId)
@@ -900,6 +958,7 @@ class TvPlayerFragment : Fragment(), KoinComponent {
                         movie = movie,
                         seasonIndex = args.seasonIndex,
                         episodeIndex = args.episodeIndex,
+                        requestedPlayableId = args.playableId,
                     )
                     val saved = viewModel.uiState.filter {
                         it.movie?.dbId == movieId && it.version > previousVersion
@@ -956,9 +1015,10 @@ class TvPlayerFragment : Fragment(), KoinComponent {
     private fun playCinema(movie: Movie, positionMs: Long = 0L) {
         val selectedUrl = args.sharedUrl.takeIf { it.isNotBlank() && it !in tvExcludeUrls }
 
-        val url = selectedUrl ?: movie.getAllCinemaUrls().firstOrNull {
-            it.isNotBlank() && it !in tvExcludeUrls
-        }
+        val candidates = movie.getAllCinemaUrls().filter { it.isNotBlank() && it !in tvExcludeUrls }
+        val url = selectedUrl
+            ?: candidates.firstOrNull { !it.isExpiredSignedUrl() }
+            ?: candidates.firstOrNull()
 
         if (url.isNullOrBlank()) {
             Timber.e("playCinema: No valid URL found for ${movie.title} after exclusions")

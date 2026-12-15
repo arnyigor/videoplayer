@@ -325,7 +325,7 @@ class HomeFragment : Fragment(), OnSearchListener, OnScrollToTopListener, KoinCo
                 AppConstants.ACTION_UPDATE_STATUS_COMPLETE_SUCCESS -> {
                     filmsCatalogViewModel.refresh()
                     seriesCatalogViewModel.refresh()
-                    val movieId = intent.getLongExtra("EXTRA_MOVIE_ID", -1L)
+                    val movieId = intent.getLongExtra(AppConstants.EXTRA_MOVIE_ID, -1L)
                     val isBackgroundUpdate = intent.getBooleanExtra(
                         AppConstants.SERVICE_PARAM_UPDATE_BACKGROUND,
                         false
@@ -337,10 +337,13 @@ class HomeFragment : Fragment(), OnSearchListener, OnScrollToTopListener, KoinCo
                     } else {
                         toast(getString(R.string.update_finished_success))
 
-                        // 3️⃣ Получаем id и логируем, если он отсутствует
-                        if (movieId > 0) {
-                            Timber.i("Found movie id: %d – loading details.", movieId)
-                            viewModel.findMovieByImportedUrl(movieId)
+                        val pageUrl = intent.getStringExtra(AppConstants.EXTRA_MOVIE_PAGE_URL)
+                            ?.takeIf { it.isNotBlank() }
+                            ?: extractPageUrlFromUrl(lastImportedUrl)
+                            ?: movieId.takeIf { it > 0 }?.let { "films/$it" }
+                        if (pageUrl != null) {
+                            Timber.i("Update finished for %s – opening details.", pageUrl)
+                            viewModel.findMovieByImportedUrl(pageUrl)
                         } else {
                             Timber.w(
                                 "No valid movie id in success broadcast. "
@@ -1472,6 +1475,11 @@ class HomeFragment : Fragment(), OnSearchListener, OnScrollToTopListener, KoinCo
         val matchResult = regex.find(url)
         return matchResult?.groupValues?.get(1)?.toLongOrNull()
     }
+
+    private fun extractPageUrlFromUrl(url: String?): String? =
+        Regex("""(films|serials)/(\d+)""").find(url.orEmpty())?.let {
+            "${it.groupValues[1]}/${it.groupValues[2]}"
+        }
 
     private fun onOpenFolder(data: Intent?) {
         val uri = data?.data
