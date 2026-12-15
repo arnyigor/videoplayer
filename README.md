@@ -32,6 +32,8 @@ Android-приложение для просмотра фильмов и сер�
 
 ## Установка
 
+Минимальные требования: Android 7.0 (API 24) и выше.
+
 Готовые APK публикуются в GitHub Releases:
 
 [Download latest APK](https://github.com/arnyigor/videoplayer/releases/latest)
