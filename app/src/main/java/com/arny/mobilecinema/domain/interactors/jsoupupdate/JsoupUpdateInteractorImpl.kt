@@ -47,6 +47,40 @@ import kotlin.math.abs
 
 internal const val NOT_FOUND_MESSAGE = "Страница не найдена на сайте (404)"
 
+/**
+ * Считает обработанные серии сериала и зеркалит прогресс в общий поток LoadingData.
+ * Обновления идут по одной серии, чтобы долгие сетевые запросы не оставляли UI
+ * с неопределённым спиннером.
+ */
+private class SerialProgressTracker(
+    private val flowCollector: FlowCollector<DataResultWithProgress<LoadingData>>,
+    private val totalEpisodes: Int,
+    val totalSeasons: Int,
+) {
+    private var completedEpisodes = 0
+
+    suspend fun stage(stage: String) {
+        emit(stage)
+    }
+
+    suspend fun episodesAdded(count: Int, stage: String) {
+        completedEpisodes += count.coerceAtLeast(0)
+        emit(stage)
+    }
+
+    private suspend fun emit(stage: String) {
+        flowCollector.emit(
+            loading(
+                SerialUpdateProgress(
+                    completedEpisodes = completedEpisodes,
+                    totalEpisodes = totalEpisodes,
+                    stage = stage,
+                ).toProgressMap()
+            )
+        )
+    }
+}
+
 class JsoupUpdateInteractorImpl constructor(
     private val jsoupService: JsoupService,
     private val repository: JsoupUpdateRepository,
@@ -774,9 +808,7 @@ class JsoupUpdateInteractorImpl constructor(
                     throw ParsingRetryException("Не найдены ссылки на $filmLink")
                 }
             } else {
-                flowCollector.emit(loading(UpdateType.PAGE_CURRENT_LINK to "Получаем данные сериала $title"))
                 seasons = getSeasons(
-                    title = title,
                     page = page,
                     location = location,
                     filmLink = filmLink,
@@ -962,9 +994,7 @@ private suspend fun getMp4UrlData(
         location: String,
         filmLink: String,
         flowCollector: FlowCollector<DataResultWithProgress<LoadingData>>,
-        title: String,
     ): List<SerialSeason> {
-        flowCollector.emit(loading(UpdateType.PAGE_CURRENT_LINK to "Получаем данные сериала $title"))
         // Результат: список сезонов
         val resultSeasons = mutableListOf<SerialSeason>()
 
@@ -978,9 +1008,15 @@ private suspend fun getMp4UrlData(
 
         // Шаг 2: Получаем общее количество эпизодов
         val episodesCount = getAllEpisodes(page)
+        val progress = SerialProgressTracker(
+            flowCollector = flowCollector,
+            totalEpisodes = episodesCount,
+            totalSeasons = seasonsLinks.size,
+        )
+        progress.stage("Получаем список серий")
 
         // Шаг 3: Обрабатываем ссылки на сезоны через плейлист
-        getByPlayList(seasonsLinks, resultSeasons, location, page)
+        getByPlayList(seasonsLinks, resultSeasons, location, page, progress)
 
         // Сортируем сезоны по ID
         val seasons = resultSeasons.sortedBy { it.id }
@@ -991,13 +1027,16 @@ private suspend fun getMp4UrlData(
         if (!hasAllEpisodes) {
             // Шаг 5: Если не все эпизоды найдены, обрабатываем отсутствующие сезоны
             val absentSeasonsLinks = getAbsentSeasonsLinks(seasons, seasonsLinks)
+            progress.stage("Проверяем дополнительные сезоны")
 
             for ((seasonId, link) in absentSeasonsLinks) {
+                progress.stage("${serialEpisodeStage(seasonId, progress.totalSeasons)}: проверяем сезон")
                 // Пробуем получить сезон из первого эпизода
                 val season = getSeasonFromFirstEpisode(
                     loadPage(link.getWithDomain(location)),
                     location,
-                    seasonId
+                    seasonId,
+                    progress,
                 )
                 if (season != null) {
                     resultSeasons.add(season)
@@ -1008,11 +1047,10 @@ private suspend fun getMp4UrlData(
                         link = link,
                         location = location,
                         resultSeasons = resultSeasons,
-                        flowCollector = flowCollector
+                        progress = progress,
                     )
                 }
             }
-            flowCollector.emit(loading(UpdateType.PAGE_CURRENT_LINK to "Обрабатываем отсутствующие сезоны -> $hasAllEpisodes"))
         }
 
         // Шаг 6: Проверяем снова, все ли эпизоды найдены
@@ -1020,6 +1058,7 @@ private suspend fun getMp4UrlData(
 
         if (!hasAllEpisodes) {
             // Шаг 7: Если всё ещё не все эпизоды найдены, обрабатываем отсутствующие эпизоды
+            progress.stage("Проверяем дополнительные серии")
             for ((i, link) in seasonsLinks.withIndex()) {
                 if (resultSeasons.isNotEmpty()) {
                     getAbsentEpisodes(
@@ -1027,7 +1066,7 @@ private suspend fun getMp4UrlData(
                         resultSeasons = resultSeasons,
                         link = link,
                         location = location,
-                        flowCollector = flowCollector
+                        progress = progress,
                     )
                 } else {
                     getFullEpisodes(
@@ -1035,12 +1074,10 @@ private suspend fun getMp4UrlData(
                         link = link,
                         location = location,
                         resultSeasons = resultSeasons,
-                        flowCollector = flowCollector
+                        progress = progress,
                     )
                 }
             }
-
-            flowCollector.emit(loading(UpdateType.PAGE_CURRENT_LINK to "Обрабатываем отсутствующие эпизоды -> $hasAllEpisodes"))
         }
 
         // Шаг 8: Итоговая проверка
@@ -1065,10 +1102,11 @@ private suspend fun getMp4UrlData(
         seasonsLinks: List<String>,
         resultSeasons: MutableList<SerialSeason>,
         location: String,
-        sourcePage: Element
+        sourcePage: Element,
+        progress: SerialProgressTracker,
     ) {
         for ((ind, link) in seasonsLinks.withIndex()) {
-            getEpisodesBySeasonPlaylist(ind, resultSeasons, link, location, sourcePage)
+            getEpisodesBySeasonPlaylist(ind, resultSeasons, link, location, sourcePage, progress)
         }
     }
 
@@ -1078,8 +1116,10 @@ private suspend fun getMp4UrlData(
         link: String,
         location: String,
         sourcePage: Element,
+        progress: SerialProgressTracker,
     ) {
         val seasonId = i + 1
+        progress.stage("${serialEpisodeStage(seasonId, progress.totalSeasons)}: получаем список серий")
         val page = loadPage(link.getWithDomain(location))
         val links = getEpisodesLinks(page)
         val episodeId = links.firstOrNull()?.substringAfterLast("/")
@@ -1087,7 +1127,7 @@ private suspend fun getMp4UrlData(
 //            https://ma.anwap.today/serials/playlist_57202_h.txt
             val url = "${getDomainName(location)}/serials/playlist_${episodeId}_h.txt"
             val venomSourcePage = getSerialVenomSourcePage(sourcePage, page, links.firstOrNull(), location, seasonId)
-            val season = getSeasonFromPlaylist(url, seasonId, venomSourcePage, location)
+            val season = getSeasonFromPlaylist(url, seasonId, venomSourcePage, location, progress)
             resultSeasons.add(season)
         }
     }
@@ -1096,15 +1136,27 @@ private suspend fun getMp4UrlData(
         url: String,
         seasonId: Int,
         venomSourcePage: Element?,
-        location: String
+        location: String,
+        progress: SerialProgressTracker,
     ): SerialSeason {
         val data = getSeasonData(listOf(url))
         val episodes = mutableListOf<SerialEpisode>()
-        for ((index, urlData) in data.playlist.withIndex()) {
+        val selectedEpisodes = selectPlaylistEpisodes(data.playlist.map { it.title.orEmpty() })
+        for (selected in selectedEpisodes) {
+            val index = selected.index
+            val urlData = data.playlist[index]
+            val episodeNumber = selected.episodeNumber
+            val stage = serialEpisodeStage(
+                season = seasonId,
+                totalSeasons = progress.totalSeasons,
+                episode = episodeNumber,
+                totalEpisodesInSeason = selectedEpisodes.size,
+            )
+            progress.stage(stage)
             val urlsFromFile = getUrlsFromFile(urlData.file.orEmpty())
             val episode = SerialEpisode(
                 id = (urlData.id?.toIntOrNull() ?: 0) + 1,
-                episode = "${index + 1}",
+                episode = selected.episodeLabel,
                 title = urlData.title.orEmpty(),
                 hls = urlsFromFile.firstOrNull().orEmpty()
             )
@@ -1113,10 +1165,11 @@ private suspend fun getMp4UrlData(
                     episode = episode,
                     venomSourcePage = venomSourcePage,
                     seasonId = seasonId,
-                    episodeId = index + 1,
+                    episodeId = episodeNumber,
                     referer = location
                 )
             )
+            progress.episodesAdded(1, stage)
         }
         return SerialSeason(
             id = seasonId,
@@ -1174,7 +1227,7 @@ private suspend fun getMp4UrlData(
         link: String,
         location: String,
         resultSeasons: MutableList<SerialSeason>,
-        flowCollector: FlowCollector<DataResultWithProgress<LoadingData>>,
+        progress: SerialProgressTracker,
     ) {
         val seasonId = i + 1
         val allEpisodes = mutableListOf<SerialEpisode>()
@@ -1182,12 +1235,14 @@ private suspend fun getMp4UrlData(
         val size2 = episodesLinks.size
         for ((index, episodeLink) in episodesLinks.withIndex()) {
             val iter = index + 1
-            flowCollector.emit(loading(UpdateType.PAGE_CURRENT_LINK to "Получаем данные сериала : $iter из $size2"))
+            val stage = serialEpisodeStage(seasonId, progress.totalSeasons, iter, size2)
+            progress.stage(stage)
             val episode = loadPage(episodeLink.link.getWithDomain(location))
             val serialEpisode = getEpisode(episode, location, index, seasonId)
             if (serialEpisode != null) {
                 allEpisodes.add(serialEpisode)
             }
+            progress.episodesAdded(1, stage)
         }
         resultSeasons.add(SerialSeason(seasonId, allEpisodes.sortedBy { it.episode.toInt() }))
     }
@@ -1197,7 +1252,7 @@ private suspend fun getMp4UrlData(
         resultSeasons: MutableList<SerialSeason>,
         link: String,
         location: String,
-        flowCollector: FlowCollector<DataResultWithProgress<LoadingData>>,
+        progress: SerialProgressTracker,
     ) {
         val seasonId = i + 1
         val seasonIndex = resultSeasons.indexOfFirst { it.id == seasonId }
@@ -1209,6 +1264,8 @@ private suspend fun getMp4UrlData(
         val size = episodes.size + absentEpisodes.size
         if (absentEpisodes.isNotEmpty()) {
             for ((episodeId, absentLink) in absentEpisodes) {
+                val stage = serialEpisodeStage(seasonId, progress.totalSeasons, episodeId, size)
+                progress.stage(stage)
                 val episodeHtml = loadPage(absentLink.getWithDomain(location))
                 val index = episodeId - 1
                 val serialEpisode = getEpisode(episodeHtml, location, index, seasonId)
@@ -1219,7 +1276,7 @@ private suspend fun getMp4UrlData(
                         episodes.add(serialEpisode)
                     }
                 }
-                flowCollector.emit(loading(UpdateType.PAGE_CURRENT_LINK to "Получаем остальные эпизоды -> ${serialEpisode?.episode}, ${episodes.size} из $size"))
+                progress.episodesAdded(1, stage)
             }
             serialSeason.episodes = episodes.sortedBy { it.episode.toInt() }
             resultSeasons[seasonIndex] = serialSeason
@@ -1292,7 +1349,8 @@ private suspend fun getMp4UrlData(
     private suspend fun getSeasonFromFirstEpisode(
         page: Document,
         location: String,
-        seasonId: Int
+        seasonId: Int,
+        progress: SerialProgressTracker,
     ): SerialSeason? {
         val links = getEpisodesLinks(page)
         val absentEpisodeLink = links.firstOrNull()
@@ -1303,9 +1361,17 @@ private suspend fun getMp4UrlData(
                 val data = getSeasonData(urls)
                 val episodes = mutableListOf<SerialEpisode>()
                 for ((index, urlData) in data.playlist.withIndex()) {
+                    val episodeNumber = index + 1
+                    val stage = serialEpisodeStage(
+                        seasonId,
+                        progress.totalSeasons,
+                        episodeNumber,
+                        data.playlist.size,
+                    )
+                    progress.stage(stage)
                     val serialEpisode = SerialEpisode(
                         id = (urlData.id?.toIntOrNull() ?: 0) + 1,
-                        episode = "${index + 1}",
+                        episode = "$episodeNumber",
                         title = urlData.title.orEmpty(),
                         hls = getUrlsFromFile(urlData.file.orEmpty(), "(.m3u8)").firstOrNull()
                             .orEmpty(),
@@ -1317,10 +1383,11 @@ private suspend fun getMp4UrlData(
                             episode = serialEpisode,
                             venomSourcePage = absentEpisodePage,
                             seasonId = seasonId,
-                            episodeId = index + 1,
+                            episodeId = episodeNumber,
                             referer = location
                         )
                     )
+                    progress.episodesAdded(1, stage)
                 }
                 return SerialSeason(
                     id = seasonId,

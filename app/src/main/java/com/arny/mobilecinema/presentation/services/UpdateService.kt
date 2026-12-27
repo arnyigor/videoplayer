@@ -124,6 +124,53 @@
         }.orEmpty()
     }
 
+    /** Накопитель прогресса одной карточки: стадия + серии + процент. */
+    internal data class MovieUpdateProgress(
+        var title: String = "",
+        var stage: String = "",
+        var current: Int = -1,
+        var total: Int = -1,
+        var percent: Int = -1,
+    ) {
+        fun updateFrom(progressMap: Map<String, String>): Boolean {
+            var changed = false
+            progressMap[UpdateType.PAGE_CURRENT_LINK]?.takeIf { it.isNotBlank() }?.let {
+                if (stage != it) {
+                    stage = it
+                    changed = true
+                }
+            }
+            progressMap[UpdateType.CURRENT_INDEX]?.toIntOrNull()?.coerceAtLeast(0)?.let {
+                if (current != it) {
+                    current = it
+                    changed = true
+                }
+            }
+            progressMap[UpdateType.TOTAL_COUNT]?.toIntOrNull()?.takeIf { it > 0 }?.let {
+                if (total != it) {
+                    total = it
+                    changed = true
+                }
+            }
+            val eventPercent = progressMap[UpdateType.PROGRESS1]?.toIntOrNull()?.takeIf { it in 0..100 }
+            val computedPercent = eventPercent ?: if (current >= 0 && total > 0) {
+                ((current.toLong() * 100L) / total).toInt().coerceIn(0, 100)
+            } else {
+                null
+            }
+            if (computedPercent != null && percent != computedPercent) {
+                percent = computedPercent
+                changed = true
+            }
+            return changed
+        }
+
+        fun summary(): String = buildList {
+            if (stage.isNotBlank()) add(stage)
+            if (percent in 0..100) add("$percent%")
+        }.joinToString(" • ")
+    }
+
     class UpdateService : LifecycleService(), KoinComponent {
         private companion object {
             /**
@@ -263,6 +310,12 @@
             val url = intent?.getStringExtra(SERVICE_PARAM_UPDATE_URL)
             val background = isBackgroundUpdate(intent)
             val pageUrl = extractMoviePageUrl(url).orEmpty()
+            val movieId = Regex("""(films|serials)/(\d+)""")
+                .find(url.orEmpty())
+                ?.groupValues
+                ?.get(2)
+                ?.toLongOrNull()
+                ?: 0L
             activeUrlParses++
             lifecycleScope.launch {
                 try {
@@ -271,6 +324,8 @@
                             AppConstants.ACTION_UPDATE_STATUS,
                             AppConstants.ACTION_UPDATE_STATUS_STARTED
                         )
+                        putLong(AppConstants.EXTRA_MOVIE_ID, movieId)
+                        putString(AppConstants.EXTRA_MOVIE_PAGE_URL, pageUrl)
                     }
 
                     getPageData(
@@ -304,6 +359,7 @@
             val pageUrl = "${match.groups[1]?.value}/${match.groups[2]?.value}"
 
             val caption = movieTitle.ifBlank { normalizedUrl.substringAfterLast('/') }
+            val updateProgress = MovieUpdateProgress()
             var finished = false
             fun finish(success: Boolean) {
                 if (finished) return
@@ -328,7 +384,14 @@
                             if (result.complete && !result.success) {
                                 notifyUpdateFailed(caption, result.progress[UpdateType.LINK])
                             }
-                            handleProgress(result.progress, result, movieId, background, pageUrl)
+                            handleProgress(
+                                progressMap = result.progress,
+                                result = result,
+                                movieId = movieId,
+                                background = background,
+                                pageUrl = pageUrl,
+                                updateProgress = updateProgress,
+                            )
                             // Завершение уже обработано выше — вторая попытка не нужна.
                             if (result.complete) finished = true
                         }
@@ -372,7 +435,12 @@
             movieId: Long = 0L,
             background: Boolean = false,
             pageUrl: String = "",
+            updateProgress: MovieUpdateProgress = MovieUpdateProgress(),
         ) {
+            if (updateProgress.updateFrom(progressMap)) {
+                publishMovieProgress(updateProgress, movieId, pageUrl, silent = true)
+            }
+
             for ((key, value) in progressMap.entries) {
                 when (key) {
                     UpdateType.MOVIE -> {
@@ -385,39 +453,56 @@
                         }
                     }
 
-
                     UpdateType.TITLE -> {
                         val title = progressMap[UpdateType.TITLE]
-                        if (title != null) {
-                            updateNotification(
-                                title = getString(
-                                    R.string.update_cinema_formatted,
-                                    title
-                                ),
-                                text = "",
-                                silent = false,
-                                addStopAction = true
+                        if (!title.isNullOrBlank()) {
+                            updateProgress.title = getString(
+                                R.string.update_cinema_formatted,
+                                title
                             )
+                            publishMovieProgress(updateProgress, movieId, pageUrl, silent = false)
                         }
                     }
 
-                    UpdateType.PAGE_CURRENT_LINK -> {
-                        val link = progressMap[UpdateType.PAGE_CURRENT_LINK]
-                        if (link != null) {
-                            updateNotification(
-                                title = "",
-                                text = link,
-                                silent = true,
-                                addStopAction = true
-                            )
-                        }
-                    }
+                    UpdateType.PAGE_CURRENT_LINK,
+                    UpdateType.CURRENT_INDEX,
+                    UpdateType.TOTAL_COUNT,
+                    UpdateType.PROGRESS1,
+                    UpdateType.PROGRESS2 -> Unit // уже применено к updateProgress выше
 
-                    // Новые ключи, которые ранее не учитывались
                     UpdateType.URL -> Timber.tag(TAG).d("handleProgress: URL progress (ignored) – %s", value)
                     UpdateType.LINK -> Timber.tag(TAG).d("handleProgress: Link progress (ignored) – %s", value)
                     else -> Timber.tag(TAG).w("handleProgress: Unknown progress item: %s", key)
                 }
+            }
+        }
+
+        /** Обновляет прогресс-бар уведомления и шлёт процент/stage в открытый экран деталей. */
+        private fun publishMovieProgress(
+            progress: MovieUpdateProgress,
+            movieId: Long,
+            pageUrl: String,
+            silent: Boolean,
+        ) {
+            val summary = progress.summary().ifBlank { getString(R.string.updating_data) }
+            val percent = progress.percent.takeIf { it in 0..100 }
+            updateNotification(
+                title = progress.title.ifBlank { getString(R.string.updating_data) },
+                text = summary,
+                silent = silent,
+                addStopAction = true,
+                progress = percent ?: 0,
+                progressMax = if (percent != null) 100 else 0,
+                indeterminate = percent == null,
+            )
+            sendLocalBroadcast(AppConstants.ACTION_UPDATE_STATUS) {
+                putString(AppConstants.ACTION_UPDATE_STATUS, AppConstants.ACTION_UPDATE_STATUS_PROGRESS)
+                putInt("progress_percent", percent ?: -1)
+                putInt("progress_current", progress.current)
+                putInt("progress_total", progress.total)
+                putString(AppConstants.EXTRA_UPDATE_TEXT, summary)
+                putLong(AppConstants.EXTRA_MOVIE_ID, movieId)
+                putString(AppConstants.EXTRA_MOVIE_PAGE_URL, pageUrl)
             }
         }
 

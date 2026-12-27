@@ -51,6 +51,9 @@ object AppConstants {
     const val EXTRA_MOVIE_ID = "EXTRA_MOVIE_ID"
     const val EXTRA_MOVIE_PAGE_URL = "EXTRA_MOVIE_PAGE_URL"
 
+    /** Текст текущего этапа обновления карточки (сезон/серия + процент). */
+    const val EXTRA_UPDATE_TEXT = "update_text"
+
     /** Название карточки для уведомления: без него пользователь видел «Обновление \"Ошибка 404\"». */
     const val SERVICE_PARAM_UPDATE_TITLE = "SERVICE_PARAM_UPDATE_TITLE"
 

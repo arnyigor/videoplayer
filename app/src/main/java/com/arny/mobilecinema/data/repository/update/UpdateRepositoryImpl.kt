@@ -359,12 +359,23 @@ class UpdateRepositoryImpl constructor(
         Timber.tag("BaseUrlChecker").w(it, "Base URL file is unavailable")
     }.getOrNull()
 
-    /** Живость зеркала: страница каталога отвечает 2xx. */
+    /**
+     * Живость зеркала: корневая страница каталога отвечает 2xx и содержит карточки.
+     *
+     * Сайт убрал `/films/`: этот путь теперь редиректит на `anwap.video/film/` и дальше
+     * на `tv.anwap.media`, который недоступен в РФ. Рабочее зеркало `mm.anwap.media`
+     * отдаёт каталог фильмов прямо с `/`, поэтому проверять нужно корень.
+     */
     private fun isMirrorAlive(mirror: String): Boolean = runCatching {
-        val url = mirror.trimEnd('/') + "/films/"
-        val doc = jsoup.loadPage(url = url, timeout = BASE_URL_PAGE_TIMEOUT_MILLIS)
+        val doc = jsoup.loadPage(
+            url = mirrorCatalogUrl(mirror),
+            timeout = BASE_URL_PAGE_TIMEOUT_MILLIS
+        )
         val status = doc.connection().response().statusCode()
-        status in 200..299
+        isMirrorCatalogResponse(
+            status = status,
+            hasCatalogCards = doc.select("div.my_razdel.film, .film > a").isNotEmpty()
+        )
     }.getOrDefault(false)
 
     private fun tryParseFromPage(url: String): String {
@@ -399,3 +410,11 @@ internal fun archiveAvailability(status: HttpStatusCode): Boolean = when {
     status == HttpStatusCode.NotFound -> false
     else -> throw IOException("Ошибка проверки частичного архива: HTTP ${status.value}")
 }
+
+/** Каталог фильмов отдаётся с корня зеркала; `/films/` — удалённый legacy-путь. */
+internal fun mirrorCatalogUrl(baseUrl: String): String =
+    baseUrl.trim().trimEnd('/') + "/"
+
+/** 2xx без карточек — заглушка/антибот/портал, а не живое зеркало каталога. */
+internal fun isMirrorCatalogResponse(status: Int, hasCatalogCards: Boolean): Boolean =
+    status in 200..299 && hasCatalogCards

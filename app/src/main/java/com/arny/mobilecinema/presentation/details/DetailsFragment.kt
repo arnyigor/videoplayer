@@ -606,8 +606,12 @@ override fun onResume() {
         private fun Movie.hasPlayableLinks(): Boolean =
             PlayStartResolver.sources(this).isNotEmpty()
 
-        private fun setAutoUpdateIndicatorVisible(visible: Boolean) {
+        private fun setAutoUpdateIndicatorVisible(visible: Boolean, text: String? = null) {
             _binding?.llUpdatingIndicator?.isVisible = visible
+            if (visible) {
+                _binding?.tvUpdatingText?.text = text?.takeIf { it.isNotBlank() }
+                    ?: getString(R.string.updating_data)
+            }
         }
 
         private fun requestMovieUpdate(url: String) {
@@ -1450,6 +1454,21 @@ override fun onResume() {
                 // пропадает индикатор «обновление данных…», пока идёт своё обновление.
                 if (!isUpdateForCurrentMovie(intent)) return
                 when (intent.getStringExtra(AppConstants.ACTION_UPDATE_STATUS)) {
+                    AppConstants.ACTION_UPDATE_STATUS_STARTED -> {
+                        if (!isCardUpdateBroadcast(intent)) return
+                        isAutoUpdateRunning = true
+                        setAutoUpdateIndicatorVisible(true)
+                    }
+
+                    AppConstants.ACTION_UPDATE_STATUS_PROGRESS -> {
+                        if (!isCardUpdateBroadcast(intent)) return
+                        isAutoUpdateRunning = true
+                        setAutoUpdateIndicatorVisible(
+                            visible = true,
+                            text = intent.getStringExtra(AppConstants.EXTRA_UPDATE_TEXT),
+                        )
+                    }
+
                     AppConstants.ACTION_UPDATE_STATUS_COMPLETE_SUCCESS -> {
                         isAutoUpdateRunning = false
                         autoUpdateRequestedForUrl = null
@@ -1480,6 +1499,11 @@ override fun onResume() {
                 }
             }
         }
+
+        /** Прогресс полного обновления каталога не должен зажигать индикатор карточки. */
+        private fun isCardUpdateBroadcast(intent: Intent): Boolean =
+            !intent.getStringExtra(AppConstants.EXTRA_MOVIE_PAGE_URL).isNullOrBlank() ||
+                intent.getLongExtra(AppConstants.EXTRA_MOVIE_ID, -1L) > 0L
 
         /** Завершение разбора относится к карточке, открытой на этом экране. */
         private fun isUpdateForCurrentMovie(intent: Intent): Boolean {
